@@ -13,6 +13,7 @@ fn chain_string_mapping() -> BTreeMap<&'static str, Chain> {
     mapping.insert("tron", Chain::Tron);
     mapping.insert("near", Chain::Near);
     mapping.insert("zcash", Chain::Zcash);
+    mapping.insert("hyperliquid", Chain::Hyperliquid);
     mapping
 }
 
@@ -43,6 +44,7 @@ mod tests {
         assert_eq!(parse_chain("ethereum"), Chain::Ethereum);
         assert_eq!(parse_chain("solana"), Chain::Solana);
         assert_eq!(parse_chain("zcash"), Chain::Zcash);
+        assert_eq!(parse_chain("hyperliquid"), Chain::Hyperliquid);
     }
 
     #[test]
