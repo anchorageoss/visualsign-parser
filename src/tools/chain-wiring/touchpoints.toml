@@ -56,7 +56,7 @@ id = "crate-default-cli-plugin"
 section = "Crate"
 kind = "file-contains"
 path = "src/chain_parsers/visualsign-{chain}/Cargo.toml"
-pattern = '^default *= *\["cli-plugin"\]'
+pattern = '^default *= *\[[^]]*"cli-plugin"'
 description = 'crate default = ["cli-plugin"]'
 
 [[touchpoint]]
