@@ -9,7 +9,8 @@ All commands run from `src/`:
 ```bash
 make -C src build          # Build all workspace crates
 make -C src test           # Build all, then run all tests (integration tests need binaries)
-make -C src lint           # fmt-check, then cargo clippy --all-targets -- -D warnings
+make -C src lint           # fmt-check, lint-shell, then cargo clippy --all-targets -- -D warnings
+make -C src lint-shell     # shellcheck every tracked shell script in the digest-pinned container
 make -C src fmt            # cargo fmt + rustfmt on Solana presets/integrations (plain `cargo fmt` misses them)
 make -C src fmt-check      # Same file set as fmt, check only
 make -C src generated      # Regenerate protobuf types (tonic_build), then fmt
@@ -33,6 +34,22 @@ cargo run --bin parser_cli --features serve -- serve --chain ethereum --network 
 
 CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
 
+**Dependencies are always strictly pinned and validated before they are added or bumped** (full rule: `docs/contributor-guides/best-practices.mdx`, "Pin and validate every dependency").
+- Pin exactly:
+  - crates through a committed `Cargo.lock` and `--locked`;
+  - `cargo install --locked --version =X.Y.Z`;
+  - Actions by full commit SHA;
+  - images by `tag@sha256:` digest;
+  - downloaded binaries by version plus a checked SHA-256.
+- Never use `latest`, floating tags, `curl | sh`, or an implicit `PATH` tool for a check CI also runs.
+- Before adding or bumping, check:
+  - the release is at least 7 days old and not yanked (advisory fixes excepted);
+  - the publisher and provenance;
+  - `cargo audit`;
+  - new transitive crates, build scripts and proc-macros;
+  - a `--locked` build and test of every affected workspace.
+- Record what you checked in the PR.
+
 ## Architecture
 
 **Multi-chain transaction parser** — converts raw blockchain transactions (hex/base64) into structured VisualSign JSON payloads for human-readable display in wallets.
@@ -49,7 +66,7 @@ Raw tx bytes → ChainPlugin (CLI) or gRPC request
 ### Workspace Layout (src/)
 
 - **`visualsign`** — Core library: `SignablePayload` types, field builders, `Transaction`/`VisualSignConverter` traits, `DeterministicOrdering` trait, error types
-- **`chain_parsers/visualsign-{ethereum,solana,sui,tron,unspecified}`** — Per-chain converter crates. Ethereum and Solana are feature-gated (both on by default)
+- **`chain_parsers/visualsign-{bitcoin,ethereum,near,solana,sui,tron,unspecified,zcash}`** — Per-chain converter crates. Ethereum and Solana are feature-gated (both on by default); `visualsign-zcash` is opt-in (`--features zcash` on parser_app/http-server/cli, off by default and not in the image `CHAIN_FEATURES`)
 - **`parser/cli`** — CLI binary with `ChainPlugin` trait for per-chain args/metadata/registration
 - **`parser/app`** — Enclave/VM binary using vsock + protobuf IPC (links qos_* modules)
 - **`parser/grpc-server`** — tonic gRPC server wrapping parser_app
@@ -132,4 +149,6 @@ accept-unsigned (non-attested dev server); exposing the same flags there is a fo
 - **Type-erased converters** — `VisualSignConverterAny` trait objects for polymorphic registry without generics overhead
 - **Feature gates for chains** — Ethereum/Solana gated, extensible to new chains
 - **Rust edition 2024** on stable channel 1.94
+- **`payload_type` names the chain and what is signed** — `<Chain>Tx` when the signature covers a transaction (`SolanaTx`, `EthereumTx`, `NearTx`, `TronTx`; Sui predates the convention and emits `Sui`), `<Chain>Message` when it covers an off-chain message (`SolanaMessage`, `NearMessage`; `EthereumMessage` when `personal_sign` lands). Decide by what the signature covers, not by what the payload carries: a Solana message carrying NEAR Intents is still `SolanaMessage`, and a NEP-413 envelope is `NearMessage` even though it renders intents. Keep one `const` per value in the chain crate instead of string literals at each call site. Nothing in this repo branches on the value, and the enclave treats `TurnkeySignablePayload` as opaque JSON (it checks only the attested digest), but wallet clients may display or match it: adding or renaming a value means updating `docs/wallet-integration/` and `docs/chains/`, and saying so in the PR.
 - **Unified hex/`0x` handling** — All hex inputs (raw transactions, signatures, public keys, addresses) decode through `visualsign::encodings`: `decode_hex` (strip + decode), `decode_hex_array::<N>` (strip + decode into a fixed-size `[u8; N]`, for fixed-width public keys and signatures), `strip_hex_prefix`, and `split_hex_prefix`. These accept an optional `0x`/`0X` prefix (case-insensitive). Do not hand-roll prefix stripping or fixed-length checks per chain. Where a prefix is mandatory (e.g. JSON-RPC quantities/data), use `split_hex_prefix` and turn `None` into an error. `decode_hex_array`'s error `Display` is a suffix fragment, so callers wrap it as `format!("Invalid {what} {e}")`. New chains and address parsers reuse these rather than introducing their own prefix rules.
+- **Signed free-form text is escaped, never filtered** — A message, memo, token id or other text the signer approves goes through `visualsign::encodings::escape_display_text` before it reaches a field. It percent-encodes everything outside printable ASCII (plus `%` and `\`) as UTF-8 bytes, so distinct texts always display distinctly and the result passes `validate_charset`; `unescape_display_text` inverts it. Don't drop characters or replace them with a marker: `a\nb`, `ab`, `a?b` and `aéb` would then look the same to the signer. Text that arrives as bytes goes through `escape_display_bytes` (inverse `unescape_display_bytes`) on the bytes themselves; never `String::from_utf8_lossy` it first, since that maps distinct invalid sequences to the same U+FFFD. Existing call sites that predate the rule (NEAR `charset_safe` in `actions.rs` and the intents render, Solana `arg_rendering`) still filter and are tracked in [#639](https://github.com/anchorageoss/visualsign-parser/issues/639), so don't copy them.

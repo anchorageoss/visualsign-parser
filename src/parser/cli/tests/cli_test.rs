@@ -9,7 +9,8 @@
         feature = "ethereum",
         feature = "solana",
         feature = "near",
-        feature = "tron"
+        feature = "tron",
+        feature = "zcash"
     )),
     allow(dead_code, unused_imports)
 )]
@@ -70,8 +71,13 @@ fn test_cli_with_fixtures() {
         "near",
         #[cfg(not(feature = "solana"))]
         "solana",
+        // Renders only with the opt-in Solana intents decoder; refused without.
+        #[cfg(not(feature = "solana-intents"))]
+        "solana-message-intents",
         #[cfg(not(feature = "tron"))]
         "tron",
+        #[cfg(not(feature = "zcash"))]
+        "zcash",
     ];
 
     for input_file in test_cases {

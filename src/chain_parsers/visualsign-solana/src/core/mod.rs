@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use ::visualsign::AnnotatedPayloadField;
 use ::visualsign::errors::VisualSignError;
-use solana_parser::solana::structs::SolanaAccount;
-use solana_sdk::compute_budget::ComputeBudgetInstruction;
-use solana_sdk::pubkey::Pubkey;
+use solana_parser::solana::structs::{Idl, IdlInstruction, SolanaAccount};
+use solana_pubkey::Pubkey;
 
 mod accounts;
 mod arg_rendering;
 mod instructions;
 mod priority_fee;
+pub(crate) mod receipt_token;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod summary_tests;
@@ -19,6 +19,10 @@ mod visualsign;
 pub use accounts::*;
 pub use arg_rendering::format_arg_value;
 pub use instructions::*;
+#[cfg(test)]
+pub(crate) use priority_fee::BASE_FEE_LAMPORTS_PER_SIGNATURE;
+pub use priority_fee::DEFAULT_MAX_FEE_LAMPORTS;
+pub(crate) use priority_fee::decode_compute_budget_request;
 pub use txtypes::*;
 pub use visualsign::*;
 
@@ -82,7 +86,7 @@ pub enum AccountRef<'a> {
 #[derive(Debug, Clone)]
 pub struct VisualizerContext<'a> {
     sender: &'a SolanaAccount,
-    compiled_instruction: &'a solana_sdk::instruction::CompiledInstruction,
+    compiled_instruction: &'a solana_message::compiled_instruction::CompiledInstruction,
     account_keys: &'a [Pubkey],
     idl_registry: &'a crate::idl::IdlRegistry,
     instruction_index: usize,
@@ -98,7 +102,7 @@ pub struct VisualizerContext<'a> {
 impl<'a> VisualizerContext<'a> {
     pub fn new(
         sender: &'a SolanaAccount,
-        compiled_instruction: &'a solana_sdk::instruction::CompiledInstruction,
+        compiled_instruction: &'a solana_message::compiled_instruction::CompiledInstruction,
         account_keys: &'a [Pubkey],
         idl_registry: &'a crate::idl::IdlRegistry,
         instruction_index: usize,
@@ -184,7 +188,9 @@ impl<'a> VisualizerContext<'a> {
     }
 
     /// Reference to the underlying compiled instruction.
-    pub fn compiled_instruction(&self) -> &'a solana_sdk::instruction::CompiledInstruction {
+    pub fn compiled_instruction(
+        &self,
+    ) -> &'a solana_message::compiled_instruction::CompiledInstruction {
         self.compiled_instruction
     }
 
@@ -209,12 +215,12 @@ impl<'a> VisualizerContext<'a> {
     /// not currently surfaced (set to false); IDL-based presets only need pubkeys.
     pub fn resolve_accounts(
         &self,
-    ) -> Result<Vec<solana_sdk::instruction::AccountMeta>, VisualSignError> {
+    ) -> Result<Vec<solana_instruction::AccountMeta>, VisualSignError> {
         (0..self.num_accounts())
             .map(|i| match self.account(i) {
-                Some(AccountRef::Resolved(pk)) => Ok(
-                    solana_sdk::instruction::AccountMeta::new_readonly(*pk, false),
-                ),
+                Some(AccountRef::Resolved(pk)) => {
+                    Ok(solana_instruction::AccountMeta::new_readonly(*pk, false))
+                }
                 Some(AccountRef::Unresolved { raw_index }) => Err(VisualSignError::DecodeError(
                     format!("unresolved account index {raw_index} at position {i}"),
                 )),
@@ -249,6 +255,39 @@ pub fn unresolved_placeholder(raw_index: u8) -> String {
 /// an account (a mint, an authority) must treat it as unknown, never as an address.
 pub fn is_unresolved_placeholder(account: &str) -> bool {
     account.starts_with("unresolved(")
+}
+
+/// The IDL instruction whose discriminator prefixes `data`, first in IDL order.
+pub(crate) fn find_idl_instruction<'a>(idl: &'a Idl, data: &[u8]) -> Option<&'a IdlInstruction> {
+    idl.instructions.iter().find(|instruction| {
+        instruction
+            .discriminator
+            .as_ref()
+            .is_some_and(|disc| data.get(..disc.len()) == Some(disc.as_slice()))
+    })
+}
+
+/// Accounts named positionally after an IDL instruction. `complete` is false when fewer
+/// accounts than the IDL lists were passed (omitted optionals), so names may be misaligned.
+pub(crate) struct NamedAccounts {
+    pub accounts: BTreeMap<String, String>,
+    pub complete: bool,
+}
+
+pub(crate) fn name_idl_accounts(
+    instruction: &IdlInstruction,
+    accounts: &[String],
+) -> NamedAccounts {
+    let named = instruction
+        .accounts
+        .iter()
+        .zip(accounts)
+        .map(|(idl_account, account)| (idl_account.name.clone(), account.clone()))
+        .collect();
+    NamedAccounts {
+        accounts: named,
+        complete: accounts.len() >= instruction.accounts.len(),
+    }
 }
 
 impl InstructionView {
@@ -343,15 +382,20 @@ pub trait InstructionVisualizer {
         None
     }
 
+    /// Both outputs at once; a visualizer whose summary shares the field's decode overrides
+    /// this to decode once.
+    fn visualize_with_summary(
+        &self,
+        context: &VisualizerContext,
+    ) -> Result<(AnnotatedPayloadField, Option<TransactionSummary>), VisualSignError> {
+        let field = self.visualize_tx_commands(context)?;
+        Ok((field, self.transaction_summary(context)))
+    }
+
     /// True when the instruction only prepares the transaction (compute budget, nonce advance,
     /// own ATA creation). Anything that moves funds to another party must stay `false`.
     fn is_infrastructure(&self, _context: &VisualizerContext) -> bool {
         false
-    }
-
-    /// The compute-budget request, if any; the summary gate hoists the resulting priority fee.
-    fn compute_budget(&self, _context: &VisualizerContext) -> Option<ComputeBudgetInstruction> {
-        None
     }
 
     fn can_handle(&self, context: &VisualizerContext) -> bool {
@@ -375,8 +419,6 @@ pub struct VisualizeResult {
     pub summary: Option<TransactionSummary>,
     /// The handling visualizer's [`InstructionVisualizer::is_infrastructure`].
     pub infrastructure: bool,
-    /// The handling visualizer's [`InstructionVisualizer::compute_budget`].
-    pub compute_budget: Option<ComputeBudgetInstruction>,
 }
 
 /// Tries multiple visualizers in order, returning the first successful visualization.
@@ -390,13 +432,12 @@ pub fn visualize_with_any(
         }
 
         Some(
-            v.visualize_tx_commands(context)
-                .map(|field| VisualizeResult {
+            v.visualize_with_summary(context)
+                .map(|(field, summary)| VisualizeResult {
                     field,
                     kind: v.kind(),
-                    summary: v.transaction_summary(context),
+                    summary,
                     infrastructure: v.is_infrastructure(context),
-                    compute_budget: v.compute_budget(context),
                 }),
         )
     })
@@ -406,7 +447,7 @@ pub fn visualize_with_any(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use solana_sdk::instruction::CompiledInstruction;
+    use solana_message::compiled_instruction::CompiledInstruction;
 
     #[test]
     fn test_program_id_resolved() {

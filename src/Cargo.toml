@@ -15,6 +15,7 @@ members = [
   "parser/grpc-server",
   "parser/http-server",
   "visualsign",
+  "visualsign-intents",
   "chain_parsers/visualsign-bitcoin",
   "chain_parsers/visualsign-ethereum",
   "chain_parsers/visualsign-near",
@@ -22,6 +23,7 @@ members = [
   "chain_parsers/visualsign-sui",
   "chain_parsers/visualsign-tron",
   "chain_parsers/visualsign-unspecified",
+  "chain_parsers/visualsign-zcash",
   "solana_test_utils",
   "tools/idl-meta",
   "tools/chain-wiring",
@@ -85,6 +87,7 @@ near-sdk = { version = "5.27", features = ["non-contract-usage"] }
 defuse-core     = { git = "https://github.com/near/intents.git", tag = "defuse/v0.4.2" }
 defuse-crypto   = { git = "https://github.com/near/intents.git", tag = "defuse/v0.4.2" }
 defuse-deadline = { git = "https://github.com/near/intents.git", tag = "defuse/v0.4.2" }
+defuse-nep413   = { git = "https://github.com/near/intents.git", tag = "defuse/v0.4.2" }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

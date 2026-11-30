@@ -7,12 +7,14 @@
 //! so the parser and the consumer share one definition; the bytes emitted here
 //! are placed verbatim into `ParsedTransactionPayload.intermediate_output`.
 //!
-//! Consumers (e.g. the Anchorage HSM) mirror these types and decode the bytes;
+//! Downstream consumers mirror these types and decode the bytes;
 //! [`SOLANA_INTERMEDIATE_SCHEMA_VERSION`] is the first field so a shape change
 //! is a single, reviewable signal that forces the mirrored decoder to update.
 //!
 //! Differences from `solana_parser::SolanaMetadata`:
 //! - `signatures` is dropped (unsigned txs have none).
+//! - `native_instruction_decoder` is added: the native decoding this build has.
+//! - `max_fee_lamports` is added: the fee cap the payload renders as "Max Fee".
 //! - All maps use `BTreeMap` so Borsh encoding is byte-deterministic.
 //! - `program_call_args` is emitted as a canonical JSON string
 //!   (`program_call_args_json`), as is each `jsonParsed` decode (`parsed_json`),
@@ -28,20 +30,25 @@ use std::str::FromStr;
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde_json::Value;
+use solana_message::compiled_instruction::CompiledInstruction;
+use solana_message::v0::LoadedAddresses;
+use solana_message::{AccountKeys, VersionedMessage};
+use solana_parser::solana::idl_parser::construct_idl_records_map;
+#[cfg(feature = "simulation")]
 use solana_parser::solana::idl_parser::{
-    compute_idl_hash, construct_idl_records_map, create_accounts_map,
-    find_instruction_by_discriminator, parse_data_into_args, resolve_idl_for_record,
+    compute_idl_hash, create_accounts_map, find_instruction_by_discriminator, parse_data_into_args,
+    resolve_idl_for_record,
 };
 use solana_parser::solana::structs::{
-    self as parser, AccountAddress, Idl, IdlField, IdlInstruction, IdlParseError, IdlSource,
-    IdlTypeDefinitionType, SolanaMetadata, SolanaParsedInstructionData,
+    self as parser, IdlParseError, IdlSource, SolanaMetadata, SolanaParsedInstructionData,
+};
+#[cfg(feature = "simulation")]
+use solana_parser::solana::structs::{
+    AccountAddress, Idl, IdlField, IdlInstruction, IdlTypeDefinitionType,
 };
 use solana_parser::{CustomIdlConfig, parse_transaction_with_idl_records};
-use solana_sdk::instruction::CompiledInstruction;
-use solana_sdk::message::v0::LoadedAddresses;
-use solana_sdk::message::{AccountKeys, VersionedMessage};
-use solana_sdk::pubkey::Pubkey;
-use solana_sdk::transaction::VersionedTransaction;
+use solana_pubkey::Pubkey;
+use solana_transaction::versioned::VersionedTransaction;
 use visualsign::canonical_json;
 use visualsign::errors::VisualSignError;
 use visualsign::vsptrait::TransactionParseError;
@@ -63,15 +70,39 @@ const UNSUPPORTED_NATIVE_PROGRAM: &str = "program has no native decoder";
 /// Version of the `SolanaIntermediateOutput` Borsh schema. Bump on ANY change
 /// to the shape below. Mirrored decoders assert this value, so a bump makes a
 /// schema drift fail loudly instead of silently misparsing.
-pub const SOLANA_INTERMEDIATE_SCHEMA_VERSION: u16 = 4;
+pub const SOLANA_INTERMEDIATE_SCHEMA_VERSION: u16 = 5;
+
+/// Native decoding available in this build. This is independent of whether
+/// any particular instruction is valid or supported by the decoder.
+///
+/// Schema v5 adds this tag immediately after the version. Mirrored consumers
+/// must read it before decoding the account keys and instruction collections.
+#[derive(BorshSerialize, BorshDeserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[borsh(use_discriminant = true)]
+pub enum SolanaNativeInstructionDecoder {
+    /// `json-parsed` is disabled; only Compute Budget uses a local decoder.
+    ComputeBudgetOnly = 0,
+    /// Solana's `jsonParsed` decoder and the local Compute Budget decoder.
+    JsonParsed = 1,
+}
+
+const NATIVE_INSTRUCTION_DECODER: SolanaNativeInstructionDecoder = if cfg!(feature = "json-parsed")
+{
+    SolanaNativeInstructionDecoder::JsonParsed
+} else {
+    SolanaNativeInstructionDecoder::ComputeBudgetOnly
+};
 
 /// Top-level Solana intermediate output. Mirrors `solana_parser::SolanaMetadata`
-/// minus `signatures`.
+/// minus `signatures`, plus `native_instruction_decoder` and `max_fee_lamports`.
 #[derive(BorshSerialize, BorshDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SolanaIntermediateOutput {
     /// Always [`SOLANA_INTERMEDIATE_SCHEMA_VERSION`]. First field so decoders
     /// can gate on it before reading the rest.
     pub schema_version: u16,
+    /// Build capability: distinguishes an unavailable `jsonParsed` decoder
+    /// from rejection of malformed instructions in `solana_json_parse_error`.
+    pub native_instruction_decoder: SolanaNativeInstructionDecoder,
     pub account_keys: Vec<String>,
     pub program_keys: Vec<String>,
     pub instructions: Vec<SolanaIntermediateInstruction>,
@@ -85,6 +116,9 @@ pub struct SolanaIntermediateOutput {
     /// is authoritative -- empty there means the simulation genuinely had no
     /// inner instructions.
     pub simulation_error: Option<SolanaSimulationError>,
+    /// The fee cap the payload renders as "Max Fee": the caller's, or the parser default.
+    /// The parser has already checked that the fee the transaction commits to is within it.
+    pub max_fee_lamports: u64,
 }
 
 /// Why a caller-supplied `simulateTransaction` result could not be read. The
@@ -109,6 +143,8 @@ pub enum SolanaSimulationError {
     /// An inner instruction's data was not valid base58, which the RPC never
     /// emits.
     InvalidInstructionData = 6,
+    /// The parser was built without the `simulation` feature.
+    SimulationUnsupported = 7,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Debug, Clone, PartialEq, Eq)]
@@ -142,7 +178,8 @@ pub enum RegisteredSource {
     /// Matched `idl::builtin_programs`'s `NATIVE_PROGRAM_NAMES` list (native
     /// runtime / core SPL programs).
     Native,
-    /// Matched an in-crate preset visualizer's program ID
+    /// Matched an in-crate preset visualizer's program ID, or an IDL compiled in ahead
+    /// of its preset (see `idl::builtin_programs::preset_program_ids`)
     Preset,
     /// Matched a program known only via `solana_parser::ProgramType`
     ThirdParty,
@@ -578,7 +615,7 @@ impl<'a> CompiledMessage<'a> {
         let placeholders = |set: u8| {
             let placeholder = move |slot: usize| {
                 Pubkey::new_from_array(
-                    solana_sdk::hash::hashv(&[
+                    solana_sha256_hasher::hashv(&[
                         b"visualsign:address-table-lookup",
                         &[set],
                         &slot.to_le_bytes(),
@@ -643,6 +680,7 @@ fn mask_differences(value: &mut Value, shadow: &Value) {
 
 /// Decodes a `Native` inner instruction the RPC returned with its data and
 /// accounts, through the same decoder and mapping as the top-level path.
+#[cfg(feature = "simulation")]
 fn decode_native_inner(
     program_id: &str,
     accounts: &[String],
@@ -662,6 +700,7 @@ fn decode_native_inner(
 /// On any problem the list comes back empty with a [`SolanaSimulationError`]
 /// saying why, so "we could not read this" stays distinguishable from "there was
 /// nothing to find". A simulation with no `innerInstructions` is the latter.
+#[cfg(feature = "simulation")]
 pub(crate) fn parse_and_decode_simulated_instructions(
     raw_json: &[u8],
     idl_registry: &IdlRegistry,
@@ -696,9 +735,26 @@ pub(crate) fn parse_and_decode_simulated_instructions(
     decode_inner_instructions(inner_instructions, idl_registry)
 }
 
+/// Without the `simulation` feature a supplied simulation cannot be read.
+#[cfg(not(feature = "simulation"))]
+pub(crate) fn parse_and_decode_simulated_instructions(
+    _raw_json: &[u8],
+    _idl_registry: &IdlRegistry,
+) -> (
+    Vec<SolanaSimulatedInstruction>,
+    Option<SolanaSimulationError>,
+) {
+    tracing::warn!("simulated_transaction_result supplied but the `simulation` feature is off");
+    (
+        Vec::new(),
+        Some(SolanaSimulationError::SimulationUnsupported),
+    )
+}
+
 /// Builds one [`SolanaSimulatedInstruction`] per inner instruction across every
 /// outer instruction's `UiInnerInstructions` entry, from the raw `simulateTransaction`
 /// RPC shape
+#[cfg(feature = "simulation")]
 fn decode_inner_instructions(
     inner_instructions: Vec<solana_transaction_status::UiInnerInstructions>,
     idl_registry: &IdlRegistry,
@@ -855,6 +911,7 @@ fn decode_inner_instructions(
 /// Layered rather than merged so the preset records (~2.0 MB) and the builtins
 /// are borrowed from their process-wide caches instead of being cloned into a
 /// fresh map on every request.
+#[cfg(feature = "simulation")]
 fn lookup_idl_record<'a>(
     program_id: &str,
     caller_records: &'a BTreeMap<String, solana_parser::solana::structs::IdlRecord>,
@@ -938,11 +995,13 @@ fn builtin_idl_records() -> &'static BTreeMap<String, solana_parser::solana::str
 
 /// Prefix of every Anchor `emit_cpi!` self-call: `sha256("anchor:event")[..8]` as a
 /// little-endian u64. `event discriminator ++ borsh(event)` follows it.
+#[cfg(feature = "simulation")]
 const ANCHOR_EVENT_CPI_SENTINEL: [u8; 8] = [0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d];
 
 /// `solana_parser::Idl` drops `events`, so they are re-read from the raw IDL JSON.
 /// TODO: add `events` to `solana_parser::Idl` upstream and drop this re-parse.
 #[derive(serde::Deserialize)]
+#[cfg(feature = "simulation")]
 struct IdlEvent {
     name: String,
     /// Absent in legacy (pre-Anchor 0.30) IDLs, which derive it from the name.
@@ -953,6 +1012,7 @@ struct IdlEvent {
     fields: Option<Vec<IdlField>>,
 }
 
+#[cfg(feature = "simulation")]
 impl IdlEvent {
     /// Anchor derives an omitted event discriminator as `sha256("event:<name>")[..8]`.
     fn resolved_discriminator(&self) -> Vec<u8> {
@@ -960,12 +1020,13 @@ impl IdlEvent {
             return self.discriminator.clone();
         }
         let seed = format!("event:{}", self.name);
-        let hash = solana_sdk::hash::hash(seed.as_bytes()).to_bytes();
+        let hash = solana_sha256_hasher::hash(seed.as_bytes()).to_bytes();
         hash[..8].to_vec()
     }
 }
 
 #[derive(serde::Deserialize)]
+#[cfg(feature = "simulation")]
 struct IdlEvents {
     #[serde(default)]
     events: Vec<IdlEvent>,
@@ -973,6 +1034,7 @@ struct IdlEvents {
 
 /// Decodes the `event discriminator ++ borsh(event)` payload that follows the sentinel.
 /// Matched by discriminator in `events`; fields are inline or in a same-named `types` struct.
+#[cfg(feature = "simulation")]
 fn parse_anchor_event_cpi(
     event_data: &[u8],
     idl: &Idl,
@@ -1038,6 +1100,7 @@ fn parse_anchor_event_cpi(
 /// `custom_idls.get(program_key)`. Returns `(None, None)` when `program_id` has
 /// no `IdlRecord` at all -- nothing was available to attempt against, distinct
 /// from an attempt that ran and failed (`(None, Some(err))`).
+#[cfg(feature = "simulation")]
 fn parse_partially_decoded_instruction_idl(
     program_id: &str,
     data_base58: &str,
@@ -1155,16 +1218,18 @@ fn parse_partially_decoded_instruction_idl(
 /// `IdlRegistry::get_all_configs()`), which `SolanaMetadata` doesn't carry.
 /// `message` is the compiled form for the native decode; it must line up with
 /// `value.instructions` one-to-one and is dropped otherwise.
-fn build_intermediate_output(
+pub(crate) fn build_intermediate_output(
     value: &SolanaMetadata,
     message: Option<&VersionedMessage>,
     caller_idl_program_ids: &BTreeMap<String, CustomIdlConfig>,
+    max_fee_lamports: u64,
 ) -> SolanaIntermediateOutput {
     let compiled = message
         .map(CompiledMessage::new)
         .filter(|compiled| compiled.instructions.len() == value.instructions.len());
     SolanaIntermediateOutput {
         schema_version: SOLANA_INTERMEDIATE_SCHEMA_VERSION,
+        native_instruction_decoder: NATIVE_INSTRUCTION_DECODER,
         account_keys: value.account_keys.clone(),
         program_keys: value.program_keys.clone(),
         instructions: value
@@ -1192,13 +1257,28 @@ fn build_intermediate_output(
             .collect(),
         simulated_instructions: Vec::new(),
         simulation_error: None,
+        max_fee_lamports,
     }
 }
 
 // -- Extraction --------------------------------------------------------------
 
 /// Parse the transaction once via `solana_parser::parse_transaction_with_idl_records`
-/// and project the result into a Borsh-friendly intermediate output.
+/// and return the structured metadata.
+///
+/// This is the single structured decode of the transaction. The
+/// human-readable `SignablePayload`'s transfer fields and the Borsh-friendly
+/// [`SolanaIntermediateOutput`] are both derived from the value returned
+/// here, so those two cannot diverge by decoding the same bytes twice.
+/// Instruction-level rendering is not yet a projection of this value (see
+/// `core/visualsign.rs`).
+///
+/// The intermediate is *not* a pure function of this value: [`build_intermediate_output`]
+/// also takes the caller-IDL program ids, because each instruction's
+/// `registered_source` records whether its program had a registered IDL --
+/// something `SolanaMetadata` does not carry. So the property is one decode
+/// feeding both views, with the intermediate carrying registry-derived
+/// provenance the rendered payload does not.
 ///
 /// `raw_message_hex` is the hex-encoded serialized message (or full
 /// transaction); `full_transaction` toggles which form is being passed in,
@@ -1207,22 +1287,16 @@ fn build_intermediate_output(
 /// `pub(crate)` (not `pub`) because it takes the crate-private `IdlRegistry`;
 /// the schema types above are `pub` so external consumers can still decode the
 /// emitted bytes.
-///
-/// Eventual architecture (tracked, not yet implemented): the structured decode
-/// should become the single source of truth from which the VisualSign payload
-/// is generated, and these bytes should be passed through as-is rather than
-/// re-parsed here. Today this re-parses once, best-effort, alongside the
-/// existing VisualSign generation path.
 // `disallowed_types`: the `solana_parser::parse_transaction_with_idl_records`
 // API requires a `HashMap` for its record argument. We build one only as a
 // transient adapter from the deterministic `BTreeMap` caches; it never feeds
 // serialized output, so determinism is unaffected.
 #[allow(clippy::disallowed_types)]
-pub(crate) fn extract_solana_intermediate_output(
+pub(crate) fn parse_solana_metadata(
     raw_message_hex: &str,
     full_transaction: bool,
     idl_registry: &IdlRegistry,
-) -> Result<SolanaIntermediateOutput, VisualSignError> {
+) -> Result<SolanaMetadata, VisualSignError> {
     let configs = idl_registry.get_all_configs();
     let caller_records = caller_idl_records(configs).ok_or_else(|| {
         VisualSignError::ParseError(TransactionParseError::DecodeError(
@@ -1241,28 +1315,42 @@ pub(crate) fn extract_solana_intermediate_output(
         )))
     })?;
 
-    let metadata = response
+    response
         .solana_parsed_transaction
         .payload
-        .as_ref()
-        .and_then(|p| p.transaction_metadata.as_ref())
+        .and_then(|p| p.transaction_metadata)
         .ok_or_else(|| {
             VisualSignError::ParseError(TransactionParseError::DecodeError(
                 "solana_parser returned no transaction_metadata".to_string(),
             ))
-        })?;
+        })
+}
 
+/// Parse a transaction and project it into the Borsh-friendly intermediate
+/// output.
+///
+/// Thin wrapper over [`parse_solana_metadata`]; prefer calling that directly
+/// and projecting when the caller also needs the metadata for rendering, so the
+/// transaction is decoded exactly once.
+pub(crate) fn extract_solana_intermediate_output(
+    raw_message_hex: &str,
+    full_transaction: bool,
+    idl_registry: &IdlRegistry,
+    max_fee_lamports: u64,
+) -> Result<SolanaIntermediateOutput, VisualSignError> {
+    let metadata = parse_solana_metadata(raw_message_hex, full_transaction, idl_registry)?;
     let message = versioned_message(raw_message_hex, full_transaction);
     Ok(build_intermediate_output(
-        metadata,
+        &metadata,
         message.as_ref(),
-        configs,
+        idl_registry.get_all_configs(),
+        max_fee_lamports,
     ))
 }
 
 /// The message in compiled form, best-effort: on a miss the native decode
 /// falls back to the static accounts.
-fn versioned_message(raw_hex: &str, full_transaction: bool) -> Option<VersionedMessage> {
+pub(crate) fn versioned_message(raw_hex: &str, full_transaction: bool) -> Option<VersionedMessage> {
     let bytes = visualsign::encodings::decode_hex(raw_hex).ok()?;
     if full_transaction {
         bincode::deserialize::<VersionedTransaction>(&bytes)
@@ -1273,7 +1361,8 @@ fn versioned_message(raw_hex: &str, full_transaction: bool) -> Option<VersionedM
     }
 }
 
-#[cfg(test)]
+// These assert the jsonParsed and simulation decodes.
+#[cfg(all(test, feature = "simulation"))]
 // `disallowed_types`: the upstream `SolanaParsedInstructionData.named_accounts`
 // is a `HashMap`, so tests that build a fixture value must construct one.
 #[allow(
@@ -1287,8 +1376,8 @@ mod tests {
     use super::*;
     use base64::Engine;
     use serde_json::json;
+    use solana_message::{MessageHeader, v0};
     use solana_parser::solana::structs::{IdlRecord, ProgramType};
-    use solana_sdk::message::{MessageHeader, v0};
     use std::collections::HashMap;
 
     fn args_map(values: &[(&str, Value)]) -> serde_json::Map<String, Value> {
@@ -1449,9 +1538,11 @@ mod tests {
             (SolanaSimulationError::CallerIdlRecordsUnusable, 4),
             (SolanaSimulationError::CompiledInstruction, 5),
             (SolanaSimulationError::InvalidInstructionData, 6),
+            (SolanaSimulationError::SimulationUnsupported, 7),
         ] {
             let io = SolanaIntermediateOutput {
                 schema_version: SOLANA_INTERMEDIATE_SCHEMA_VERSION,
+                native_instruction_decoder: NATIVE_INSTRUCTION_DECODER,
                 account_keys: vec![],
                 program_keys: vec![],
                 instructions: vec![],
@@ -1461,14 +1552,16 @@ mod tests {
                 address_table_lookups: vec![],
                 simulated_instructions: vec![],
                 simulation_error: Some(error),
+                max_fee_lamports: 5_105_000,
             };
             let bytes = borsh::to_vec(&io).expect("borsh serializes");
             let recovered: SolanaIntermediateOutput =
                 borsh::from_slice(&bytes).expect("borsh deserializes");
             assert_eq!(io, recovered);
-            // Trailing `01 <tag>`: Some, then the variant. No payload.
-            assert_eq!(bytes[bytes.len() - 2], 1);
-            assert_eq!(bytes[bytes.len() - 1], tag, "{error:?} tag");
+            // `01 <tag>` ahead of the trailing cap: Some, then the variant. No payload.
+            let cap_at = bytes.len() - 8;
+            assert_eq!(bytes[cap_at - 2], 1);
+            assert_eq!(bytes[cap_at - 1], tag, "{error:?} tag");
             assert_ne!(tag, 0, "0 stays free to mean None");
         }
     }
@@ -1709,6 +1802,7 @@ mod tests {
             program_type: None,
             custom_idl: Some(serde_json::from_str(idl_json).unwrap()),
             custom_idl_json: Some(idl_json.to_string()),
+            custom_idl_hash: None,
             override_builtin: true,
             is_preset: false,
         };
@@ -1868,7 +1962,7 @@ mod tests {
             mint_authority,
         ] = std::array::from_fn(|_| Pubkey::new_unique().to_string());
         let liquidity = Pubkey::new_unique().to_string();
-        let token = spl_token::id().to_string();
+        let token = spl_token_interface::id().to_string();
         let raw_json = serde_json::to_vec(&serde_json::json!({
             "context": { "slot": 1 },
             "value": {
@@ -1989,7 +2083,7 @@ mod tests {
         data.extend_from_slice(&1_500_000u64.to_le_bytes());
         data.push(6);
         let instruction = static_instruction(
-            &spl_token::id().to_string(),
+            &spl_token_interface::id().to_string(),
             &[&source, &mint, &destination, &authority],
             &data,
         );
@@ -2098,8 +2192,12 @@ mod tests {
     /// Asks the real decoder about every `Native` program: the ones it supports
     /// must be exactly `SOLANA_JSON_PARSED_PROGRAMS`. `parse` looks the program
     /// up before reading the instruction, so an empty probe answers that alone.
+    #[cfg(feature = "json-parsed")]
     #[test]
     fn solana_json_parsed_programs_match_the_decoder() {
+        // solana-transaction-status 2.x takes the solana-sdk 2.x types.
+        use solana_message_v2::{AccountKeys, compiled_instruction::CompiledInstruction};
+        use solana_pubkey_v2::Pubkey;
         use solana_transaction_status::parse_instruction::{ParseInstructionError, parse};
 
         let supported_by_decoder: Vec<&str> = crate::idl::builtin_programs::NATIVE_PROGRAM_NAMES
@@ -2220,7 +2318,7 @@ mod tests {
                 payer,
                 Pubkey::from_str("11111111111111111111111111111111").unwrap(),
             ],
-            recent_blockhash: solana_sdk::hash::Hash::default(),
+            recent_blockhash: solana_hash::Hash::default(),
             address_table_lookups: vec![v0::MessageAddressTableLookup {
                 account_key: table,
                 writable_indexes: vec![7],
@@ -2232,10 +2330,11 @@ mod tests {
                 data: transfer,
             }],
         });
-        let message_hex = hex::encode(message.serialize());
+        let message_hex = hex::encode(bincode::serialize(&message).unwrap());
 
-        let output = extract_solana_intermediate_output(&message_hex, false, &IdlRegistry::new())
-            .expect("solana_parser accepts the message");
+        let output =
+            extract_solana_intermediate_output(&message_hex, false, &IdlRegistry::new(), 5_105_000)
+                .expect("solana_parser accepts the message");
         let instruction = &output.instructions[0];
         assert_eq!(instruction.address_table_lookups.len(), 1);
         assert!(instruction.solana_json_parse_error.is_none());
@@ -2281,10 +2380,11 @@ mod tests {
             .decode(fixture["transaction_base64"].as_str().unwrap())
             .unwrap();
         let transaction: VersionedTransaction = bincode::deserialize(&bytes).unwrap();
-        let message_hex = hex::encode(transaction.message.serialize());
+        let message_hex = hex::encode(bincode::serialize(&transaction.message).unwrap());
 
-        let output = extract_solana_intermediate_output(&message_hex, false, &IdlRegistry::new())
-            .expect("solana_parser accepts the message");
+        let output =
+            extract_solana_intermediate_output(&message_hex, false, &IdlRegistry::new(), 5_105_000)
+                .expect("solana_parser accepts the message");
         assert_eq!(output.instructions.len(), 3);
 
         let limit = output.instructions[0]
@@ -2361,7 +2461,7 @@ mod tests {
     #[test]
     fn native_instruction_decodes_identically_outer_and_inner() {
         let [source, mint, destination, authority] = std::array::from_fn(|_| Pubkey::new_unique());
-        let token = spl_token::id();
+        let token = spl_token_interface::id();
         let mut data = vec![12];
         data.extend_from_slice(&1_500_000u64.to_le_bytes());
         data.push(6);
@@ -2501,6 +2601,7 @@ mod tests {
         // The marker round-trips through the published schema.
         let io = SolanaIntermediateOutput {
             schema_version: SOLANA_INTERMEDIATE_SCHEMA_VERSION,
+            native_instruction_decoder: NATIVE_INSTRUCTION_DECODER,
             account_keys: vec![],
             program_keys: vec![],
             instructions: vec![],
@@ -2510,6 +2611,7 @@ mod tests {
             address_table_lookups: vec![],
             simulated_instructions: inner,
             simulation_error: None,
+            max_fee_lamports: 5_105_000,
         };
         let bytes = borsh::to_vec(&io).expect("borsh serializes");
         let recovered: SolanaIntermediateOutput =
@@ -2529,18 +2631,108 @@ mod tests {
             recent_blockhash: "blockhash".to_string(),
             address_table_lookups: vec![],
         };
-        let io = build_intermediate_output(&metadata, None, &BTreeMap::new());
+        let io = build_intermediate_output(&metadata, None, &BTreeMap::new(), 5_105_000);
         assert_eq!(io.schema_version, SOLANA_INTERMEDIATE_SCHEMA_VERSION);
         assert_eq!(io.account_keys, vec!["A1".to_string(), "B2".to_string()]);
         assert_eq!(io.program_keys, vec!["P1".to_string()]);
         assert!(io.instructions.is_empty());
         assert_eq!(io.recent_blockhash, "blockhash");
+        assert_eq!(io.max_fee_lamports, 5_105_000);
 
         let bytes = borsh::to_vec(&io).expect("borsh serializes");
         let bytes_again = borsh::to_vec(&io).expect("borsh serializes");
         assert_eq!(bytes, bytes_again, "borsh encoding must be deterministic");
+        // The version leads and the cap trails, so a decoder gates on the first field and
+        // reads the last one after every field it already knew.
+        assert_eq!(bytes[..2], SOLANA_INTERMEDIATE_SCHEMA_VERSION.to_le_bytes());
+        assert_eq!(bytes[bytes.len() - 8..], 5_105_000u64.to_le_bytes());
         let recovered: SolanaIntermediateOutput =
             borsh::from_slice(&bytes).expect("borsh deserializes");
         assert_eq!(io, recovered);
+    }
+
+    #[test]
+    fn intermediate_wire_identifies_native_decoder_capability() {
+        let metadata = SolanaMetadata {
+            signatures: vec![],
+            account_keys: vec![],
+            program_keys: vec![],
+            instructions: vec![],
+            transfers: vec![],
+            spl_transfers: vec![],
+            recent_blockhash: String::new(),
+            address_table_lookups: vec![],
+        };
+        let output = build_intermediate_output(&metadata, None, &BTreeMap::new(), 5_105_000);
+        let bytes = borsh::to_vec(&output).expect("serializes intermediate output");
+        // Consumers read the version, then the capability tag, then the v4 body; the fee cap
+        // trails the body.
+        assert_eq!(&bytes[..2], &[5, 0]);
+        #[cfg(feature = "json-parsed")]
+        assert_eq!(bytes[2], 1, "jsonParsed decoder is available");
+        #[cfg(not(feature = "json-parsed"))]
+        assert_eq!(bytes[2], 0, "only Compute Budget decoding is available");
+        assert_eq!(
+            &bytes[3..7],
+            &[0, 0, 0, 0],
+            "the body opens with account_keys' length"
+        );
+        assert_eq!(bytes[bytes.len() - 8..], 5_105_000u64.to_le_bytes());
+        assert_eq!(
+            borsh::from_slice::<SolanaIntermediateOutput>(&bytes).expect("round trip"),
+            output
+        );
+    }
+
+    /// An IDL compiled in under `preset_idl_configs` decodes here and reports `Preset`,
+    /// with or without a preset visualizer for the program.
+    #[test]
+    fn compiled_in_idl_decodes_as_preset() {
+        let program_id = "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ";
+        let idl = crate::idl::builtin_programs::preset_idl_records()
+            .get(program_id)
+            .and_then(|record| record.custom_idl.as_ref())
+            .expect("Abra backed-token IDL is compiled in");
+        let mint = idl
+            .instructions
+            .iter()
+            .find(|instruction| instruction.name == "mint")
+            .expect("mint instruction");
+        let mut data = mint.discriminator.clone().expect("discriminator");
+        data.extend_from_slice(&25_000_000u64.to_le_bytes());
+        let user = solana_pubkey::Pubkey::new_unique();
+        let accounts = mint
+            .accounts
+            .iter()
+            .map(|account| {
+                if account.name == "user" {
+                    solana_instruction::AccountMeta::new(user, true)
+                } else {
+                    solana_instruction::AccountMeta::new(solana_pubkey::Pubkey::new_unique(), false)
+                }
+            })
+            .collect();
+        let instruction = solana_instruction::Instruction {
+            program_id: program_id.parse().expect("program id"),
+            accounts,
+            data,
+        };
+        let message = solana_message::Message::new(&[instruction], Some(&user));
+        let message_hex = hex::encode(bincode::serialize(&message).expect("serialize"));
+
+        let output =
+            extract_solana_intermediate_output(&message_hex, false, &IdlRegistry::new(), 5_105_000)
+                .expect("solana_parser accepts the message");
+        let instruction = &output.instructions[0];
+        assert_eq!(instruction.program_key, program_id);
+        assert_eq!(instruction.registered_source, RegisteredSource::Preset);
+        assert!(instruction.solana_json_parsed_data.is_none());
+        let parsed = instruction
+            .parsed_instruction_data
+            .as_ref()
+            .expect("decoded with the compiled-in IDL");
+        assert_eq!(parsed.instruction_name, "mint");
+        assert_eq!(parsed.program_call_args_json, r#"{"amount":25000000}"#);
+        assert_eq!(parsed.named_accounts.get("user"), Some(&user.to_string()));
     }
 }
