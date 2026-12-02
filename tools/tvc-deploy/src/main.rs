@@ -47,6 +47,7 @@ use qos_p256::P256Pair;
 use xshell::{cmd, Shell};
 
 mod invite;
+mod permissions;
 
 const POLL_TIMEOUT: Duration = Duration::from_secs(900);
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
@@ -102,6 +103,8 @@ enum Command {
     UpdateTag(invite::UpdateTagArgs),
     /// List user tags (id + name)
     ListTags(invite::OrgArgs),
+    /// Check whether a user, approving alone, can run each TVC app lifecycle step
+    CheckPermissions(invite::CheckPermissionsArgs),
     /// List org users (id + name + email)
     ListUsers(invite::OrgArgs),
     /// List policies (id, name, effect, notes, condition, consensus)
@@ -333,6 +336,7 @@ fn run() -> Result<()> {
         Command::CreateTag(args) => invite::create_tag(&args),
         Command::UpdateTag(args) => invite::update_tag(&args),
         Command::ListTags(args) => invite::list_tags(&args),
+        Command::CheckPermissions(args) => invite::check_permissions(&args),
         Command::ListUsers(args) => invite::list_users(&args),
         Command::ListPolicies(args) => invite::list_policies(&args),
         Command::CreatePolicy(args) => invite::create_policy(&args),
