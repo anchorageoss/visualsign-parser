@@ -96,16 +96,19 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
 
       - name: Install tvc CLI
         run: cargo install tvc --version 0.7.0 --locked
 
+      # Run from the crate dir so rustup picks its rust-toolchain.toml (1.94.0).
       - name: Test deploy helper
-        run: cargo test --manifest-path tools/tvc-deploy/Cargo.toml
+        working-directory: tools/tvc-deploy
+        run: cargo test
 
       - name: Build deploy helper
-        run: cargo build --release --manifest-path tools/tvc-deploy/Cargo.toml
+        working-directory: tools/tvc-deploy
+        run: cargo build --release
 
       - name: Write operator seed
         env:
