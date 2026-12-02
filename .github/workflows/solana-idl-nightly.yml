@@ -100,6 +100,12 @@ jobs:
 
   replay:
     needs: [presets, fetch]
+    # One fetch leg failing (an RPC blip on one program) must not hold back
+    # the sync for every other program: run unless the workflow was
+    # cancelled or the preset list itself failed. apply only looks at the
+    # artifacts that were uploaded, so a failed leg's program is simply
+    # left unchanged tonight.
+    if: ${{ !cancelled() && needs.presets.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     outputs:
@@ -215,8 +221,10 @@ jobs:
         if: steps.apply.outputs.changed != '[]'
         env:
           CARGO_TARGET_DIR: src/target
-        run: cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-sync -- \
-          report --dir report --max-bytes 60000
+        run: |
+          set -euo pipefail
+          cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-sync -- \
+            report --dir report --max-bytes 60000
       - name: Write the report to the step summary
         if: steps.apply.outputs.changed != '[]'
         run: cat report/report.md >> "$GITHUB_STEP_SUMMARY"
@@ -268,7 +276,12 @@ jobs:
 
   open-pr:
     needs: [presets, replay]
-    if: needs.replay.outputs.changed != '[]' && needs.replay.outputs.changed != ''
+    # The implicit success() would skip this job whenever any fetch leg
+    # failed (it looks at every upstream job), so gate on replay itself
+    # succeeding and producing changes.
+    if: >-
+      ${{ !cancelled() && needs.replay.result == 'success'
+      && needs.replay.outputs.changed != '[]' && needs.replay.outputs.changed != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -295,34 +308,45 @@ jobs:
           name: report
           path: report
       - name: Validate the received files
-        # No repository code runs in this job: only jq + sha256sum, applied
-        # to what the read-only replay job produced. Every path must be
-        # exactly one of the preset IDL paths or its .provenance.json
-        # sibling, every file must parse as JSON, and every record must
-        # hash the exact IDL bytes it ships with.
+        # No repository code runs in this job: only jq, sha256sum and shell,
+        # applied to what the read-only replay job produced. Every path must
+        # be exactly one of the preset IDL paths or its .provenance.json
+        # sibling, every file must parse as JSON, every IDL must ship with
+        # its record (which must hash the exact IDL bytes) and every record
+        # with its IDL, and there must be exactly one of each per changed
+        # program.
         run: |
           set -euo pipefail
           n=$(jq -r 'length' <<<"$CHANGED")
-          count=0
+          idls=0
+          records=0
           while IFS= read -r file; do
             rel=${file#changed-files/}
             jq -e --arg p "$rel" 'any(.[]; . == $p)' <<<"$PATHS" >/dev/null \
               || { echo "::error::unexpected path $rel (allowed: the preset IDL paths and their provenance records)"; exit 1; }
             jq empty "$file" || { echo "::error::$rel is not valid JSON"; exit 1; }
             case "$rel" in
-              *.provenance.json) ;;
+              *.provenance.json)
+                [ -f "changed-files/${rel%.provenance.json}.json" ] \
+                  || { echo "::error::$rel arrived without the IDL it records"; exit 1; }
+                records=$((records + 1))
+                ;;
               *)
                 record="changed-files/${rel%.json}.provenance.json"
+                [ -f "$record" ] \
+                  || { echo "::error::$rel arrived without its provenance record"; exit 1; }
                 expected=$(jq -r '.idl_sha256' "$record")
                 actual=$(sha256sum "$file" | cut -d' ' -f1)
                 [ "$expected" = "$actual" ] \
                   || { echo "::error::the provenance record next to $rel does not hash the IDL bytes"; exit 1; }
+                idls=$((idls + 1))
                 ;;
             esac
-            count=$((count + 1))
           done < <(find changed-files -type f)
-          [ "$count" -eq $((2 * n)) ] \
-            || { echo "::error::expected $((2 * n)) files for $n changed programs (one IDL and one record each), found $count"; exit 1; }
+          if [ "$idls" -ne "$n" ] || [ "$records" -ne "$n" ]; then
+            echo "::error::expected $n IDLs and $n provenance records for $n changed programs, found $idls IDLs and $records records"
+            exit 1
+          fi
       - name: Apply, commit and open or update the PR
         env:
           GH_TOKEN: ${{ github.token }}
