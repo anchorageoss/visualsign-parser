@@ -15356,6 +15356,7 @@ dependencies = [
  "bs58 0.5.1",
  "clap",
  "defuse-core",
+ "defuse-nep413",
  "generated",
  "hex",
  "near-crypto",
@@ -15415,6 +15416,7 @@ dependencies = [
  "tokio",
  "tracing",
  "visualsign",
+ "visualsign-intents",
 ]
 
 [[package]]
