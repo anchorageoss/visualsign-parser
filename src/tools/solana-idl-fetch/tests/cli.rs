@@ -421,7 +421,8 @@ fn commit_path_and_notes_flags_need_their_modes() {
 
 #[test]
 fn missing_program_id_without_record_mode_exits_2() {
-    // argparse treated this as a usage error: exit code 2.
+    // A usage error: exit code 2, clap's code. "No on-chain IDL" is 3, so
+    // the two can never be confused.
     let result = run_tool(&[]);
     assert_eq!(result.status.code(), Some(2));
 }

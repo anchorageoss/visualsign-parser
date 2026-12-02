@@ -20,13 +20,16 @@ use std::str::FromStr;
 
 use crate::json::{self, Json};
 
-/// The `tool` field written into 'onchain' records.
-///
-/// The value is the path of the Python script that originally wrote the
-/// committed records. It must not change now that this crate replaces that
-/// script: every existing 'onchain' record carries it, and the
-/// visualsign-solana test asserts it exactly.
-pub const PROVENANCE_TOOL: &str = "scripts/fetch-solana-idl.py";
+/// The `tool` field written into new 'onchain' records: this crate.
+pub const PROVENANCE_TOOL: &str = "solana-idl-fetch";
+
+/// The `tool` field of 'onchain' records written by the Python script this
+/// crate replaced. Committed records may still carry it, so validation
+/// accepts it alongside [`PROVENANCE_TOOL`]; it is never written.
+pub const LEGACY_PROVENANCE_TOOL: &str = "scripts/fetch-solana-idl.py";
+
+/// Every `tool` value an 'onchain' record may carry.
+pub const ACCEPTED_PROVENANCE_TOOLS: [&str; 2] = [PROVENANCE_TOOL, LEGACY_PROVENANCE_TOOL];
 
 /// Length of a full git SHA, as accepted by `--commit`.
 pub const FULL_SHA_LEN: usize = 40;
@@ -207,8 +210,11 @@ pub fn validate_record(record: &Json) -> Result<(), String> {
                     "program_last_deployed_slot must be an integer slot or null".to_string()
                 );
             }
-            if string_field(record, "tool")? != PROVENANCE_TOOL {
-                return Err(format!("tool must name the fetch tool: {PROVENANCE_TOOL}"));
+            let tool = string_field(record, "tool")?;
+            if !ACCEPTED_PROVENANCE_TOOLS.contains(&tool) {
+                return Err(format!(
+                    "tool {tool:?} must name the fetch tool: {PROVENANCE_TOOL} (or the legacy {LEGACY_PROVENANCE_TOOL})"
+                ));
             }
             Ok(())
         }
@@ -333,7 +339,7 @@ mod tests {
                 "  \"idl_account\": \"CEKPqaWFh121hEPxCd6vyuZRe2n3tsgQZZczuX8vmbnu\",\n",
                 "  \"rpc_slot\": 466271459,\n",
                 "  \"program_last_deployed_slot\": 446205635,\n",
-                "  \"tool\": \"scripts/fetch-solana-idl.py\"\n",
+                "  \"tool\": \"solana-idl-fetch\"\n",
                 "}\n"
             )
         );
@@ -348,6 +354,29 @@ mod tests {
             None,
         );
         assert!(record.contains("  \"program_last_deployed_slot\": null,\n"));
+    }
+
+    #[test]
+    fn onchain_records_accept_the_new_and_legacy_tool_only() {
+        let record_with_tool = |tool: &str| {
+            let text = onchain_record(
+                "LiMoM9rMhrdYrfzUCxQppvxCSG1FcrUK9G8uLq4A1GF",
+                "d57e19f41273f621b2033d4db2214190ffddc4fed9bfb2b6912aba473646ed94",
+                "2026-11-06T22:08:06Z",
+                "CEKPqaWFh121hEPxCd6vyuZRe2n3tsgQZZczuX8vmbnu",
+                7,
+                None,
+            )
+            .replace(
+                &format!("\"tool\": \"{PROVENANCE_TOOL}\""),
+                &format!("\"tool\": \"{tool}\""),
+            );
+            json::parse(&text).unwrap()
+        };
+        assert!(validate_record(&record_with_tool(PROVENANCE_TOOL)).is_ok());
+        assert!(validate_record(&record_with_tool(LEGACY_PROVENANCE_TOOL)).is_ok());
+        let err = validate_record(&record_with_tool("some-other-tool")).unwrap_err();
+        assert!(err.contains("some-other-tool"), "{err}");
     }
 
     #[test]
