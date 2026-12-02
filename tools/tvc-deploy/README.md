@@ -3,8 +3,9 @@
 Standalone deploy + Turnkey org-management helper for `parser_app`. See `src/main.rs`
 for the full subcommand list (`--help` prints it too).
 
-Requires the `tvc` CLI at the version CI pins:
-`cargo install tvc --locked --version =0.20.0` (on Linux, install `libpcsclite-dev` first).
+Requires the `tvc` CLI at the version CI pins (0.20.0). CI uses Turnkey's static
+release binary, checked against a pinned SHA-256 (see `.github/workflows/tvc-deploy.yml`);
+`cargo install tvc --locked --version =0.20.0` also works but needs `libpcsclite-dev` on Linux.
 
 ## Auditing an org: members and pending operations
 
