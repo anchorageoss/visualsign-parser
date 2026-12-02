@@ -22,11 +22,12 @@ use turnkey_client::generated::external::options::v1::Pagination;
 use turnkey_client::generated::immutable::common::v1::{AccessType, Effect};
 use turnkey_client::generated::{
     intent, result, Activity, ActivityStatus, ActivityType, ApproveActivityIntent,
-    CreateInvitationsIntent, CreatePoliciesIntent, CreatePolicyIntentV3, CreateUserTagIntent,
-    DeleteInvitationIntent, DeleteTvcDeploymentIntent, GetActivitiesRequest, GetActivityRequest,
-    GetOrganizationRequest, GetOrganizationResponse, GetPoliciesRequest, GetTvcDeploymentRequest,
-    GetUsersRequest, GetWhoamiRequest, InvitationParams, ListUserTagsRequest, RejectActivityIntent,
-    UpdateUserTagIntent,
+    CreateInvitationsIntent, CreatePoliciesIntent, CreatePolicyIntentV3,
+    CreateTvcManifestApprovalsIntent, CreateUserTagIntent, DeleteInvitationIntent,
+    DeleteTvcDeploymentIntent, GetActivitiesRequest, GetActivityRequest, GetOrganizationRequest,
+    GetOrganizationResponse, GetPoliciesRequest, GetTvcDeploymentRequest, GetUsersRequest,
+    GetWhoamiRequest, InvitationParams, ListUserTagsRequest, RejectActivityIntent,
+    TvcManifestApproval, UpdateUserTagIntent,
 };
 use turnkey_client::TurnkeyP256ApiKey;
 use turnkey_client::{TurnkeyClient, TurnkeyClientError, TurnkeySecp256k1ApiKey};
@@ -1767,6 +1768,48 @@ async fn submit_delete_deployment(auth: &Auth, deployment_id: &str) -> Result<()
         }
         Err(e) => Err(anyhow!("delete_tvc_deployment failed: {e}")),
     }
+}
+
+/// Post one operator's manifest approval, the same intent `tvc deploy approve`
+/// submits. Used for seed-signed approvals, which tvc >= 0.20 can't post for a
+/// manifest given by file.
+pub fn post_manifest_approval(
+    org_override: Option<&str>,
+    manifest_id: &str,
+    operator_id: &str,
+    signature_hex: &str,
+) -> Result<()> {
+    block_on(async {
+        let auth = resolve_auth(org_override)?;
+        let outcome = auth
+            .client
+            .create_tvc_manifest_approvals(
+                auth.org_id.clone(),
+                current_timestamp_ms(),
+                CreateTvcManifestApprovalsIntent {
+                    manifest_id: manifest_id.to_owned(),
+                    approvals: vec![TvcManifestApproval {
+                        operator_id: operator_id.to_owned(),
+                        signature: signature_hex.to_owned(),
+                    }],
+                },
+            )
+            .await;
+        match outcome {
+            Ok(result) => {
+                println!(
+                    "activity {} status={:?} approval ids {:?}",
+                    result.activity_id, result.status, result.result.approval_ids
+                );
+                Ok(())
+            }
+            Err(TurnkeyClientError::ActivityRequiresApproval(activity_id)) => bail!(
+                "manifest approval activity {activity_id} needs consensus; approve it with:\n  \
+                 tvc-deploy approve-activity --activity-id {activity_id} --org <alias-or-id>"
+            ),
+            Err(e) => Err(anyhow!("create_tvc_manifest_approvals failed: {e}")),
+        }
+    })?
 }
 
 /// Prompt on stdout and read a line from stdin; true only for `y`/`yes`.

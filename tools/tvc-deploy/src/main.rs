@@ -31,7 +31,6 @@
 //! subcommands call the Turnkey API directly instead (see `invite.rs`'s module
 //! doc).
 
-use std::ffi::OsString;
 use std::fs::{OpenOptions, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -390,6 +389,7 @@ trait TvcOps {
     /// `check_deployment`), so tvc signs exactly what was checked.
     fn approve(
         &self,
+        org: Option<&str>,
         manifest_path: &Path,
         manifest_id: &str,
         operator_id: &str,
@@ -423,17 +423,32 @@ impl TvcOps for RealTvc<'_> {
     }
     fn approve(
         &self,
+        org: Option<&str>,
         manifest_path: &Path,
         manifest_id: &str,
         operator_id: &str,
         seed: Option<&Path>,
     ) -> Result<()> {
-        let operator_args = approve_operator_args(operator_id, seed);
         // --manifest (not --deploy-id): tvc would otherwise fetch the manifest
         // again itself and sign whatever that second read returned.
-        cmd!(self.sh, "tvc deploy approve --manifest {manifest_path} --manifest-id {manifest_id} {operator_args...} --dangerous-skip-interactive")
+        let Some(seed) = seed else {
+            return cmd!(self.sh, "tvc deploy approve --manifest {manifest_path} --manifest-id {manifest_id} --operator-id {operator_id} --dangerous-skip-interactive")
+                .run()
+                .context("tvc deploy approve");
+        };
+        // tvc >= 0.20 refuses --operator-id with a seed, and can't resolve the
+        // operator for a manifest given by file: sign locally, post here.
+        let approval_path = temp_path("tvc-approval", "json");
+        let signed = cmd!(self.sh, "tvc deploy approve --manifest {manifest_path} --manifest-id {manifest_id} --operator-seed-path {seed} --skip-post --approval-out {approval_path} --dangerous-skip-interactive")
             .run()
-            .context("tvc deploy approve")
+            .context("tvc deploy approve (sign only)")
+            .and_then(|()| {
+                std::fs::read_to_string(&approval_path)
+                    .with_context(|| format!("read {}", approval_path.display()))
+            });
+        let _ = std::fs::remove_file(&approval_path);
+        let signature = approval_signature(&signed?)?;
+        invite::post_manifest_approval(org, manifest_id, operator_id, &signature)
     }
     fn poll_health(&self, app_id: &str, deploy_id: &str, timeout: Duration) -> Result<()> {
         poll_health(self.sh, app_id, deploy_id, timeout)
@@ -725,14 +740,18 @@ fn abi_trust_posture(pivot_args: &[&str]) -> String {
     }
 }
 
-/// The operator selector for `tvc deploy approve`. tvc >= 0.20 rejects
-/// `--operator-id` combined with a seed; it matches a seed to its operator by
-/// public key instead.
-fn approve_operator_args(operator_id: &str, seed: Option<&Path>) -> Vec<OsString> {
-    match seed {
-        Some(p) => vec!["--operator-seed-path".into(), p.into()],
-        None => vec!["--operator-id".into(), operator_id.into()],
+/// The hex signature from a `tvc deploy approve --approval-out` file.
+fn approval_signature(approval_json: &str) -> Result<String> {
+    let approval: serde_json::Value =
+        serde_json::from_str(approval_json).context("approval file is not JSON")?;
+    let signature = approval
+        .get("signature")
+        .and_then(serde_json::Value::as_str)
+        .context("approval file has no signature")?;
+    if signature.is_empty() || !signature.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("approval signature is not hex");
     }
+    Ok(signature.to_owned())
 }
 
 /// Read `deploy_id` back, `check_deployment` it, and approve exactly the
@@ -758,6 +777,7 @@ fn approve_and_cleanup(
         std::fs::write(&manifest_path, &rec.manifest)
             .with_context(|| format!("write {}", manifest_path.display()))?;
         let approved = ops.approve(
+            org,
             &manifest_path,
             &rec.manifest_id,
             operator_id,
@@ -1425,6 +1445,7 @@ mod tests {
         }
         fn approve(
             &self,
+            _org: Option<&str>,
             manifest_path: &Path,
             manifest_id: &str,
             _operator_id: &str,
@@ -1756,7 +1777,14 @@ mod tests {
             ) -> Result<invite::DeploymentRecord> {
                 Ok(record("img", manifest_json(&"a".repeat(64), false)))
             }
-            fn approve(&self, _m: &Path, _id: &str, _o: &str, seed: Option<&Path>) -> Result<()> {
+            fn approve(
+                &self,
+                _org: Option<&str>,
+                _m: &Path,
+                _id: &str,
+                _o: &str,
+                seed: Option<&Path>,
+            ) -> Result<()> {
                 assert!(
                     seed.map(Path::exists).unwrap_or(false),
                     "seed must exist at approve"
@@ -1806,7 +1834,14 @@ mod tests {
             ) -> Result<invite::DeploymentRecord> {
                 panic!("fetch_deployment must not run")
             }
-            fn approve(&self, _m: &Path, _id: &str, _o: &str, _s: Option<&Path>) -> Result<()> {
+            fn approve(
+                &self,
+                _org: Option<&str>,
+                _m: &Path,
+                _id: &str,
+                _o: &str,
+                _s: Option<&Path>,
+            ) -> Result<()> {
                 panic!("approve must not run")
             }
             fn poll_health(&self, _a: &str, _d: &str, _t: Duration) -> Result<()> {
@@ -2114,14 +2149,12 @@ Deployment: deploy-123
     }
 
     #[test]
-    fn approve_operator_args_never_combine_id_and_seed() {
-        assert_eq!(
-            approve_operator_args("op-1", Some(Path::new("/tmp/seed"))),
-            vec![OsString::from("--operator-seed-path"), "/tmp/seed".into()]
-        );
-        assert_eq!(
-            approve_operator_args("op-1", None),
-            vec![OsString::from("--operator-id"), "op-1".into()]
-        );
+    fn approval_signature_reads_only_hex_signatures() {
+        let approval = r#"{"signature":"e267aa","member":{"alias":"op","pubKey":"04ab"}}"#;
+        assert_eq!(approval_signature(approval).unwrap(), "e267aa");
+        assert!(approval_signature(r#"{"member":{}}"#).is_err());
+        assert!(approval_signature(r#"{"signature":""}"#).is_err());
+        assert!(approval_signature(r#"{"signature":"zz"}"#).is_err());
+        assert!(approval_signature("not json").is_err());
     }
 }
