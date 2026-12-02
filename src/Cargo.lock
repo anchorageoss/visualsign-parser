@@ -10620,7 +10620,7 @@ dependencies = [
  "solana-rpc-client-api",
  "solana-rpc-client-nonce-utils",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-streamer",
  "solana-thin-client",
  "solana-time-utils",
@@ -10647,7 +10647,7 @@ dependencies = [
  "solana-message 2.4.0",
  "solana-pubkey 2.4.0",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-system-interface 1.0.0",
  "solana-transaction 2.2.3",
  "solana-transaction-error 2.2.1",
@@ -10993,7 +10993,7 @@ dependencies = [
  "solana-sdk-ids 2.2.1",
  "solana-sha256-hasher 2.3.0",
  "solana-shred-version",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-time-utils",
 ]
 
@@ -11036,6 +11036,7 @@ dependencies = [
  "serde_derive",
  "solana-atomic-u64 3.0.0",
  "solana-sanitize 3.0.1",
+ "wincode",
 ]
 
 [[package]]
@@ -11203,7 +11204,7 @@ dependencies = [
  "solana-seed-derivable",
  "solana-seed-phrase",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "wasm-bindgen",
 ]
 
@@ -11321,6 +11322,7 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "solana-short-vec 3.3.0",
  "solana-transaction-error 4.1.0",
+ "wincode",
 ]
 
 [[package]]
@@ -11433,7 +11435,7 @@ dependencies = [
  "solana-sanitize 2.2.1",
  "solana-sha256-hasher 2.3.0",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
 ]
 
 [[package]]
@@ -11547,7 +11549,7 @@ checksum = "81a57a24e6a4125fc69510b6774cd93402b943191b6cddad05de7281491c90fe"
 dependencies = [
  "solana-pubkey 2.4.0",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
 ]
 
 [[package]]
@@ -11809,7 +11811,7 @@ dependencies = [
  "solana-pubkey 2.4.0",
  "solana-quic-definitions",
  "solana-rpc-client-api",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-streamer",
  "solana-tls-utils",
  "solana-transaction-error 2.2.1",
@@ -11953,7 +11955,7 @@ dependencies = [
  "solana-account-decoder-client-types",
  "solana-clock",
  "solana-rpc-client-types",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-transaction-error 2.2.1",
  "solana-transaction-status-client-types",
  "thiserror 2.0.21",
@@ -12074,7 +12076,7 @@ dependencies = [
  "solana-short-vec 2.2.1",
  "solana-shred-version",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-system-transaction",
  "solana-time-utils",
  "solana-transaction 2.2.3",
@@ -12267,6 +12269,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c75782529cc4521114c1ecd71c7e2cdebd41a6fe9844b5d088fd36ef08c57c36"
 dependencies = [
  "serde_core",
+ "wincode",
 ]
 
 [[package]]
@@ -12318,6 +12321,17 @@ dependencies = [
  "solana-pubkey 2.4.0",
  "solana-signature 2.3.0",
  "solana-transaction-error 2.2.1",
+]
+
+[[package]]
+name = "solana-signer"
+version = "4.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a11c290ae825ea4cd26553873ba220f965c8894c5a4ace5f41ce7106fa6801bc"
+dependencies = [
+ "solana-pubkey 4.4.0",
+ "solana-signature 3.6.0",
+ "solana-transaction-error 4.1.0",
 ]
 
 [[package]]
@@ -12413,7 +12427,7 @@ dependencies = [
  "solana-pubkey 2.4.0",
  "solana-quic-definitions",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-time-utils",
  "solana-tls-utils",
  "solana-transaction-error 2.2.1",
@@ -12471,7 +12485,7 @@ dependencies = [
  "solana-keypair",
  "solana-message 2.4.0",
  "solana-pubkey 2.4.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-system-interface 1.0.0",
  "solana-transaction 2.2.3",
 ]
@@ -12556,7 +12570,7 @@ dependencies = [
  "solana-rpc-client",
  "solana-rpc-client-api",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-system-interface 1.0.0",
  "solana-transaction 2.2.3",
  "solana-transaction-error 2.2.1",
@@ -12577,7 +12591,7 @@ dependencies = [
  "rustls 0.23.45",
  "solana-keypair",
  "solana-pubkey 2.4.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "x509-parser 0.14.0",
 ]
 
@@ -12608,7 +12622,7 @@ dependencies = [
  "solana-rpc-client",
  "solana-rpc-client-api",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-transaction 2.2.3",
  "solana-transaction-error 2.2.1",
  "thiserror 2.0.21",
@@ -12636,7 +12650,7 @@ dependencies = [
  "solana-sdk-ids 2.2.1",
  "solana-short-vec 2.2.1",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "solana-system-interface 1.0.0",
  "solana-transaction-error 2.2.1",
  "wasm-bindgen",
@@ -12659,7 +12673,9 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "solana-short-vec 3.3.0",
  "solana-signature 3.6.0",
+ "solana-signer 4.0.0",
  "solana-transaction-error 4.1.0",
+ "wincode",
 ]
 
 [[package]]
@@ -12902,7 +12918,7 @@ dependencies = [
  "solana-seed-derivable",
  "solana-seed-phrase",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "subtle",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -15417,6 +15433,7 @@ dependencies = [
  "tracing",
  "visualsign",
  "visualsign-intents",
+ "wincode",
 ]
 
 [[package]]

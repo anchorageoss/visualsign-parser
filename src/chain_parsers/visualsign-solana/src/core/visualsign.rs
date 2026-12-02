@@ -1,4 +1,4 @@
-use crate::core::priority_fee::{CommittedFee, FeeCap, committed_fee};
+use crate::core::priority_fee::{CommittedFee, FeeCap, committed_fee, committed_fee_v1};
 use crate::core::txtypes::{
     create_address_lookup_table_field, decode_v0_instructions, decode_v0_transfers,
 };
@@ -43,9 +43,7 @@ use crate::intermediate::{build_intermediate_output, parse_solana_metadata, vers
 const MAX_IDL_JSON_BYTES: usize = 1_024 * 1_024;
 
 /// SIMD-0296 raises the transaction size cap to 4096 bytes, but only for the
-/// SIMD-0385 `v1` format. Between `PACKET_DATA_SIZE` and this, a leading 0x81
-/// can only be `v1` (a legacy payload starting with 0x81 carries at least 129
-/// signatures, 8256 bytes), so that window gets the `v1` error, not "too large".
+/// SIMD-0385 `v1` format; legacy and v0 stay at `PACKET_DATA_SIZE`.
 const V1_MAX_TRANSACTION_SIZE: usize = 4096;
 
 /// Longest encoding worth decoding: hex is two chars per byte plus an optional
@@ -66,16 +64,10 @@ const MAX_MESSAGE_ENVELOPE_LEN: usize = 64 * 1024;
 /// Solana wallet signing such a message as is produces a signature they accept.
 const PREHASH_LEN: usize = 32;
 
-/// Leading byte of a SIMD-0385 `v1` transaction (`0x80 | 1`).
-///
-/// `v1` puts its `VersionByte` first and its signatures last, so unlike
-/// legacy/v0 this byte sits at offset 0 of the payload. Legacy and v0 both
-/// start with a compact-u16 *outer* signature count instead, and that count
-/// can also encode to a first byte of `0x81` (e.g. 129, 257, ... signatures,
-/// congruent to 1 mod 128). Within a packet the byte is only consulted once
-/// both real decoders below have failed; past `PACKET_DATA_SIZE` and up to
-/// `V1_MAX_TRANSACTION_SIZE` it is unambiguous (129 signatures alone are 8256
-/// bytes), so the size gate names `v1` there instead of "too large".
+/// Leading byte of a SIMD-0385 `v1` transaction (`0x80 | 1`): v1 puts its
+/// version byte first and its signatures last. Up to `V1_MAX_TRANSACTION_SIZE`
+/// it can only be v1: a legacy/v0 transaction opening with `0x81` needs at least
+/// 129 signatures (8258 bytes), since a non-minimal compact-u16 is refused.
 const TRANSACTION_V1_VERSION_BYTE: u8 = 0x80 | 1;
 
 /// Append decode errors as diagnostics and lint diagnostics to the output fields.
@@ -260,35 +252,43 @@ impl Transaction for SolanaTransactionWrapper {
                 .map_err(|e| TransactionParseError::DecodeError(e.to_string()))?,
         };
 
-        // Nothing valid on-chain is larger than a packet, and every account index
-        // below expands ~50x, so refuse on length before either decoder runs.
-        // One exception in naming only: a v1 transaction may legitimately be up
-        // to V1_MAX_TRANSACTION_SIZE, and past a packet its 0x81 marker cannot be
-        // a legacy signature count, so it gets the accurate "v1 not supported".
-        if bytes.len() > PACKET_DATA_SIZE {
-            if bytes.len() <= V1_MAX_TRANSACTION_SIZE
-                && bytes.first() == Some(&TRANSACTION_V1_VERSION_BYTE)
-            {
-                return Err(TransactionParseError::UnsupportedVersion(format!(
-                    "Solana transaction format v1 (SIMD-0385) is not supported \
-                     (leading byte 0x81 matches the v1 version marker; {} bytes is over \
-                     the {PACKET_DATA_SIZE}-byte legacy/v0 packet limit)",
-                    bytes.len()
-                )));
-            }
+        // Every account index below expands ~50x, so refuse on length before
+        // any decoder runs: v1 is bounded by V1_MAX_TRANSACTION_SIZE, everything
+        // else by a packet.
+        let is_v1 = bytes.first() == Some(&TRANSACTION_V1_VERSION_BYTE);
+        let max_len = if is_v1 {
+            V1_MAX_TRANSACTION_SIZE
+        } else {
+            PACKET_DATA_SIZE
+        };
+        if bytes.len() > max_len {
             return Err(TransactionParseError::InvalidFormat(format!(
-                "decoded transaction too large: {} bytes (max: {PACKET_DATA_SIZE} bytes)",
+                "decoded transaction too large: {} bytes (max: {max_len} bytes)",
                 bytes.len()
             )));
         }
 
+        // v1 is decoded from its wire layout only, every byte consumed.
+        if is_v1 {
+            let versioned_tx =
+                wincode::deserialize_exact::<VersionedTransaction>(&bytes).map_err(|e| {
+                    TransactionParseError::DecodeError(format!(
+                        "invalid Solana v1 (SIMD-0385) transaction: {e}"
+                    ))
+                })?;
+            return Ok(Self::Versioned(versioned_tx));
+        }
+
         // First try to decode as a VersionedTransaction.
         let versioned_err = match bincode::deserialize::<VersionedTransaction>(&bytes) {
-            // solana-message 6 decodes SIMD-0385 v1 messages; the visualizer
-            // does not support them, so keep rejecting them here.
+            // bincode's form of a v1 message is serde's, not the SIMD-0385 wire
+            // layout, so a transaction that decodes to v1 here is not one a
+            // validator accepts: one encoding per transaction.
             Ok(versioned_tx) if matches!(versioned_tx.message, VersionedMessage::V1(_)) => {
                 return Err(TransactionParseError::UnsupportedVersion(
-                    "Solana message format v1 (SIMD-0385) is not supported".to_string(),
+                    "a Solana v1 (SIMD-0385) transaction must be in its wire layout, \
+                     version byte first"
+                        .to_string(),
                 ));
             }
             Ok(versioned_tx) => return Ok(Self::Versioned(versioned_tx)),
@@ -300,27 +300,6 @@ impl Transaction for SolanaTransactionWrapper {
         // where the versioned attempt above did not.
         if let Ok(legacy_tx) = bincode::deserialize(&bytes) {
             return Ok(Self::Legacy(legacy_tx));
-        }
-
-        // Both real decoders failed. Only now is the leading byte inspected: a
-        // legacy/v0 payload can legitimately start with 0x81 (a compact-u16
-        // outer signature count of 129, 257, ...), so checking it any earlier
-        // would misclassify a decodable transaction as v1 before ever trying to
-        // decode it. Once both decoders agree the bytes are not a real
-        // legacy/v0 or versioned transaction, 0x81 is unambiguous: SIMD-0385 v1
-        // shares no framing with legacy/v0 (fixed-width counts, no compact-u16,
-        // trailing signatures), so no legacy/v0 payload can ever reach here
-        // with that leading byte and still be a real transaction we rejected in
-        // error.
-        // This is a leading-byte heuristic, not a decode: a short garbage blob
-        // or a corrupt legacy transaction can also start with 0x81, so the
-        // underlying decode error is appended rather than asserting v1 with
-        // total certainty.
-        if bytes.first() == Some(&TRANSACTION_V1_VERSION_BYTE) {
-            return Err(TransactionParseError::UnsupportedVersion(format!(
-                "Solana transaction format v1 (SIMD-0385) is not supported \
-                 (leading byte 0x81 matches the v1 version marker; decode error: {versioned_err})"
-            )));
         }
 
         // Otherwise report the versioned decoder's error verbatim. For an
@@ -617,20 +596,35 @@ impl VisualSignConverter<SolanaTransactionWrapper> for SolanaVisualSignConverter
         options: VisualSignOptions,
     ) -> Result<ConversionResult, VisualSignError> {
         // Pre-decoded SDK types skip `from_string`, so bound the wire size here
-        // too, before anything is rendered (`serialized_size` only counts).
-        let wire_bytes = match &transaction_wrapper {
-            SolanaTransactionWrapper::Legacy(transaction) => bincode::serialized_size(transaction),
-            SolanaTransactionWrapper::Versioned(versioned_tx) => {
-                bincode::serialized_size(versioned_tx)
+        // too, before anything is rendered (`serialized_size` only counts). A v1
+        // transaction is measured in its wire layout, which bincode's is not.
+        let (wire_bytes, max_bytes) = match &transaction_wrapper {
+            SolanaTransactionWrapper::Legacy(transaction) => (
+                bincode::serialized_size(transaction)
+                    .map_err(|e| VisualSignError::ConversionError(e.to_string()))?,
+                PACKET_DATA_SIZE,
+            ),
+            SolanaTransactionWrapper::Versioned(versioned_tx)
+                if matches!(versioned_tx.message, VersionedMessage::V1(_)) =>
+            {
+                (
+                    wincode::serialized_size(versioned_tx)
+                        .map_err(|e| VisualSignError::ConversionError(e.to_string()))?,
+                    V1_MAX_TRANSACTION_SIZE,
+                )
             }
+            SolanaTransactionWrapper::Versioned(versioned_tx) => (
+                bincode::serialized_size(versioned_tx)
+                    .map_err(|e| VisualSignError::ConversionError(e.to_string()))?,
+                PACKET_DATA_SIZE,
+            ),
             // An off-chain message is not a transaction and never rides in a
             // packet, so the packet bound does not apply to it.
-            SolanaTransactionWrapper::Message(_) => Ok(0),
-        }
-        .map_err(|e| VisualSignError::ConversionError(e.to_string()))?;
-        if wire_bytes > PACKET_DATA_SIZE as u64 {
+            SolanaTransactionWrapper::Message(_) => (0, PACKET_DATA_SIZE),
+        };
+        if wire_bytes > max_bytes as u64 {
             return Err(TransactionParseError::InvalidFormat(format!(
-                "transaction too large: {wire_bytes} bytes (max: {PACKET_DATA_SIZE} bytes)"
+                "transaction too large: {wire_bytes} bytes (max: {max_bytes} bytes)"
             ))
             .into());
         }
@@ -661,6 +655,19 @@ impl VisualSignConverter<SolanaTransactionWrapper> for SolanaVisualSignConverter
         // instructions, which a policy engine would read as real. It skips the
         // shared decode and never carries an intermediate output.
         let serialized_message = match &transaction_wrapper {
+            // solana-parser does not decode v1 yet, and a failed decode here only
+            // logs, so refuse rather than hand back a payload with no policy data.
+            SolanaTransactionWrapper::Versioned(versioned_tx)
+                if options.include_intermediate_output
+                    && matches!(versioned_tx.message, VersionedMessage::V1(_)) =>
+            {
+                return Err(TransactionParseError::UnsupportedVersion(
+                    "intermediate_output is not yet available for Solana v1 (SIMD-0385) \
+                     transactions"
+                        .to_string(),
+                )
+                .into());
+            }
             SolanaTransactionWrapper::Legacy(transaction)
                 if options.include_intermediate_output =>
             {
@@ -727,6 +734,7 @@ impl VisualSignConverter<SolanaTransactionWrapper> for SolanaVisualSignConverter
         let payload = match &transaction_wrapper {
             SolanaTransactionWrapper::Legacy(transaction) => convert_to_visual_sign_payload(
                 transaction,
+                LegacyLayout::Legacy,
                 options.decode_transfers,
                 options.transaction_name.clone(),
                 &options,
@@ -889,9 +897,20 @@ pub fn transaction_string_to_visual_sign(
         .map(|r| r.payload)
 }
 
+/// What a legacy-shaped message was decoded from: it sets the fee rule and the network label.
+#[derive(Clone, Copy)]
+enum LegacyLayout {
+    Legacy,
+    /// SIMD-0385 v1, with its config's priority fee (a lamport total).
+    V1 {
+        priority_fee: Option<u64>,
+    },
+}
+
 /// Convert Solana transaction to visual sign payload
 fn convert_to_visual_sign_payload(
     transaction: &SolanaTransaction,
+    layout: LegacyLayout,
     decode_transfers: bool,
     title: Option<String>,
     options: &VisualSignOptions,
@@ -904,23 +923,35 @@ fn convert_to_visual_sign_payload(
 
     // Checked before any decoding, so an over-cap or undecodable request is refused early.
     let cap = fee_cap(options);
-    let committed = committed_fee(
-        message.header.num_required_signatures,
-        &message.instructions,
-        &message.account_keys,
-    )?;
+    let committed = match layout {
+        LegacyLayout::Legacy => committed_fee(
+            message.header.num_required_signatures,
+            &message.instructions,
+            &message.account_keys,
+        )?,
+        LegacyLayout::V1 { priority_fee } => committed_fee_v1(
+            message.header.num_required_signatures,
+            &message.instructions,
+            &message.account_keys,
+            priority_fee,
+        )?,
+    };
     committed.check_cap(cap.lamports)?;
 
     // Create IDL registry from options metadata
     let idl_registry = create_idl_registry_from_options(options)?;
 
+    let network = match layout {
+        LegacyLayout::Legacy => "Solana",
+        LegacyLayout::V1 { .. } => "Solana (V1)",
+    };
     let mut fields = vec![SignablePayloadField::TextV2 {
         common: SignablePayloadFieldCommon {
-            fallback_text: "Solana".to_string(),
+            fallback_text: network.to_string(),
             label: "Network".to_string(),
         },
         text_v2: visualsign::SignablePayloadFieldTextV2 {
-            text: "Solana".to_string(),
+            text: network.to_string(),
         },
     }];
 
@@ -1276,6 +1307,7 @@ fn convert_versioned_to_visual_sign_payload(
             };
             convert_to_visual_sign_payload(
                 &legacy_tx,
+                LegacyLayout::Legacy,
                 decode_transfers,
                 title,
                 options,
@@ -1294,11 +1326,31 @@ fn convert_versioned_to_visual_sign_payload(
             #[cfg(feature = "diagnostics")]
             lint_config,
         ),
-        VersionedMessage::V1(_) => Err(VisualSignError::ParseError(
-            TransactionParseError::UnsupportedVersion(
-                "Solana message format v1 (SIMD-0385) is not supported".to_string(),
-            ),
-        )),
+        // v1 has no address lookup tables and keeps legacy's account order, so it
+        // renders as a legacy message; only its fee comes from the config.
+        VersionedMessage::V1(v1_message) => {
+            let legacy_tx = SolanaTransaction {
+                signatures: versioned_tx.signatures.clone(),
+                message: LegacyMessage {
+                    header: v1_message.header,
+                    account_keys: v1_message.account_keys.clone(),
+                    recent_blockhash: v1_message.lifetime_specifier.clone(),
+                    instructions: v1_message.instructions.clone(),
+                },
+            };
+            convert_to_visual_sign_payload(
+                &legacy_tx,
+                LegacyLayout::V1 {
+                    priority_fee: v1_message.config.priority_fee,
+                },
+                decode_transfers,
+                title,
+                options,
+                shared_metadata,
+                #[cfg(feature = "diagnostics")]
+                lint_config,
+            )
+        }
     }
 }
 
@@ -2873,19 +2925,281 @@ mod tests {
         );
     }
 
-    /// Version-prefix handling at the envelope boundary.
-    ///
-    /// We support legacy and v0 only. SIMD-0296 raises the Solana transaction
-    /// size cap to 4096 bytes but only for the SIMD-0385 `v1` format, which
-    /// shares no framing with legacy/v0 (fixed-width counts instead of
-    /// compact-u16, and signatures trailing rather than leading). `from_string`
-    /// always tries both real decoders (versioned, then legacy) first; the
-    /// `0x81` leading-byte check for `v1` only runs once both have failed, so
-    /// it can never shadow a payload that is actually decodable. These tests
-    /// pin that behavior: we reject anything neither decoder can read, we say
-    /// why, and a legacy payload that merely starts with `0x81` (129 outer
-    /// signatures) is refused for its size, never misread as `v1`.
-    mod unsupported_versions {
+    /// Real mainnet SIMD-0385 v1 transactions, each calling its labelled program at
+    /// the top level. `meta_fee` is the fee the chain charged.
+    mod v1_transactions {
+        use super::*;
+        use crate::core::priority_fee::committed_fee_v1;
+
+        struct Fixture {
+            name: &'static str,
+            signature: String,
+            meta_fee: u64,
+            bytes: Vec<u8>,
+        }
+
+        fn fixtures() -> Vec<Fixture> {
+            [
+                (
+                    "okx_router_884b",
+                    include_str!("../../tests/fixtures/v1/okx_router_884b.json"),
+                ),
+                (
+                    "okx_router_1772b",
+                    include_str!("../../tests/fixtures/v1/okx_router_1772b.json"),
+                ),
+                (
+                    "memo_v1_805b",
+                    include_str!("../../tests/fixtures/v1/memo_v1_805b.json"),
+                ),
+                (
+                    "memo_v1_2324b",
+                    include_str!("../../tests/fixtures/v1/memo_v1_2324b.json"),
+                ),
+            ]
+            .into_iter()
+            .map(|(name, json)| {
+                let value: serde_json::Value = serde_json::from_str(json).unwrap();
+                Fixture {
+                    name,
+                    signature: value["signature"].as_str().unwrap().to_string(),
+                    meta_fee: value["meta_fee"].as_u64().unwrap(),
+                    bytes: base64::engine::general_purpose::STANDARD
+                        .decode(value["transaction_base64"].as_str().unwrap())
+                        .unwrap(),
+                }
+            })
+            .collect()
+        }
+
+        fn decode(fixture: &Fixture) -> VersionedTransaction {
+            match SolanaTransactionWrapper::from_string(&hex::encode(&fixture.bytes)) {
+                Ok(SolanaTransactionWrapper::Versioned(tx)) => tx,
+                other => panic!(
+                    "{}: expected a versioned transaction, got {other:?}",
+                    fixture.name
+                ),
+            }
+        }
+
+        fn v1(tx: &VersionedTransaction) -> &solana_message::v1::Message {
+            match &tx.message {
+                VersionedMessage::V1(message) => message,
+                other => panic!("expected v1, got {other:?}"),
+            }
+        }
+
+        fn options_with_cap(max_fee_lamports: Option<u64>) -> VisualSignOptions {
+            VisualSignOptions {
+                decode_transfers: true,
+                metadata: Some(generated::parser::ChainMetadata {
+                    metadata: Some(generated::parser::chain_metadata::Metadata::Solana(
+                        generated::parser::SolanaMetadata {
+                            network_id: None,
+                            idl: None,
+                            idl_mappings: Default::default(),
+                            simulated_transaction_result: None,
+                            max_fee_lamports,
+                        },
+                    )),
+                }),
+                ..VisualSignOptions::default()
+            }
+        }
+
+        /// Each decodes from its wire bytes, every byte used, and re-encodes to them.
+        #[test]
+        fn decodes_every_fixture_from_its_wire_layout() {
+            for fixture in fixtures() {
+                let tx = decode(&fixture);
+                assert_eq!(
+                    tx.signatures[0].to_string(),
+                    fixture.signature,
+                    "{}",
+                    fixture.name
+                );
+                assert_eq!(
+                    wincode::serialize(&tx).unwrap(),
+                    fixture.bytes,
+                    "{}: wire bytes must round-trip",
+                    fixture.name
+                );
+            }
+        }
+
+        /// The committed fee is base plus the config's priority fee, and equals what the chain charged.
+        #[test]
+        fn committed_fee_matches_the_fee_charged() {
+            for fixture in fixtures() {
+                let tx = decode(&fixture);
+                let message = v1(&tx);
+                let committed = committed_fee_v1(
+                    message.header.num_required_signatures,
+                    &message.instructions,
+                    &message.account_keys,
+                    message.config.priority_fee,
+                )
+                .unwrap();
+                assert_eq!(committed.lamports(), fixture.meta_fee, "{}", fixture.name);
+            }
+        }
+
+        /// Every fixture renders, as v1.
+        #[test]
+        fn renders_every_fixture() {
+            for fixture in fixtures() {
+                let payload = transaction_string_to_visual_sign(
+                    &hex::encode(&fixture.bytes),
+                    options_with_cap(None),
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+                let json = serde_json::to_string(&payload).unwrap();
+                assert!(json.contains("Solana (V1)"), "{}", fixture.name);
+            }
+        }
+
+        /// A Max Fee below the fee charged is refused: with ComputeBudget-only fee
+        /// rules, `okx_router_884b` would commit to 5,000 and pass a 6,000 cap.
+        #[test]
+        fn refuses_a_max_fee_below_the_fee_charged() {
+            for fixture in fixtures() {
+                let err = transaction_string_to_visual_sign(
+                    &hex::encode(&fixture.bytes),
+                    options_with_cap(Some(fixture.meta_fee - 1)),
+                )
+                .expect_err(fixture.name);
+                assert!(
+                    matches!(err, VisualSignError::ValidationError(_)),
+                    "{}: got {err:?}",
+                    fixture.name
+                );
+                transaction_string_to_visual_sign(
+                    &hex::encode(&fixture.bytes),
+                    options_with_cap(Some(fixture.meta_fee)),
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            }
+            let okx = fixtures()
+                .into_iter()
+                .find(|f| f.name == "okx_router_884b")
+                .unwrap();
+            assert!(
+                transaction_string_to_visual_sign(
+                    &hex::encode(&okx.bytes),
+                    options_with_cap(Some(6_000)),
+                )
+                .is_err()
+            );
+        }
+
+        /// The serde layout of a real v1 transaction is not its wire layout and is refused.
+        #[test]
+        fn refuses_the_serde_layout_of_a_v1_transaction() {
+            for fixture in fixtures() {
+                let serde_layout = bincode::serialize(&decode(&fixture)).unwrap();
+                assert_ne!(serde_layout, fixture.bytes);
+                assert!(
+                    SolanaTransactionWrapper::from_string(&hex::encode(&serde_layout)).is_err(),
+                    "{}: the serde layout must not parse",
+                    fixture.name
+                );
+            }
+            // Within a packet, the serde layout reaches the bincode V1 arm.
+            let okx = fixtures()
+                .into_iter()
+                .find(|f| f.name == "okx_router_884b")
+                .unwrap();
+            let serde_layout = bincode::serialize(&decode(&okx)).unwrap();
+            assert!(serde_layout.len() <= PACKET_DATA_SIZE);
+            let err = SolanaTransactionWrapper::from_string(&hex::encode(&serde_layout))
+                .expect_err("serde layout");
+            assert!(err.to_string().contains("wire layout"), "got {err}");
+        }
+
+        /// A pre-decoded v1 transaction over 4096 wire bytes is refused before rendering.
+        #[test]
+        fn refuses_a_pre_decoded_v1_transaction_over_the_v1_cap() {
+            let okx = fixtures()
+                .into_iter()
+                .find(|f| f.name == "okx_router_1772b")
+                .unwrap();
+            let mut tx = decode(&okx);
+            let VersionedMessage::V1(message) = &mut tx.message else {
+                unreachable!()
+            };
+            message.instructions[0]
+                .data
+                .extend(std::iter::repeat_n(0u8, 2400));
+            assert!(wincode::serialized_size(&tx).unwrap() > V1_MAX_TRANSACTION_SIZE as u64);
+            let err = SolanaVisualSignConverter
+                .to_visual_sign_payload(
+                    SolanaTransactionWrapper::Versioned(tx),
+                    options_with_cap(None),
+                )
+                .expect_err("over the v1 cap");
+            assert!(err.to_string().contains("4096"), "got {err}");
+        }
+
+        /// A v1 transaction that also carries a ComputeBudget instruction is refused:
+        /// its fee would be ambiguous.
+        #[test]
+        fn refuses_a_compute_budget_instruction_in_v1() {
+            let okx = fixtures()
+                .into_iter()
+                .find(|f| f.name == "okx_router_884b")
+                .unwrap();
+            let mut tx = decode(&okx);
+            let VersionedMessage::V1(message) = &mut tx.message else {
+                unreachable!()
+            };
+            let index = message
+                .account_keys
+                .iter()
+                .position(|key| *key == solana_sdk_ids::compute_budget::id())
+                .unwrap_or_else(|| {
+                    message
+                        .account_keys
+                        .push(solana_sdk_ids::compute_budget::id());
+                    message.header.num_readonly_unsigned_accounts += 1;
+                    message.account_keys.len() - 1
+                });
+            message
+                .instructions
+                .push(solana_message::compiled_instruction::CompiledInstruction {
+                    program_id_index: u8::try_from(index).unwrap(),
+                    accounts: vec![],
+                    data: vec![3, 1, 0, 0, 0, 0, 0, 0, 0],
+                });
+            let err = SolanaVisualSignConverter
+                .to_visual_sign_payload(
+                    SolanaTransactionWrapper::Versioned(tx),
+                    options_with_cap(None),
+                )
+                .expect_err("ambiguous fee");
+            assert!(err.to_string().contains("compute budget"), "got {err}");
+        }
+
+        /// intermediate_output is refused for v1 until solana-parser decodes it.
+        #[test]
+        fn refuses_intermediate_output_for_v1() {
+            let okx = fixtures()
+                .into_iter()
+                .find(|f| f.name == "okx_router_884b")
+                .unwrap();
+            let options = VisualSignOptions {
+                include_intermediate_output: true,
+                ..options_with_cap(None)
+            };
+            let err = transaction_string_to_visual_sign(&hex::encode(&okx.bytes), options)
+                .expect_err("no intermediate output for v1 yet");
+            assert!(err.to_string().contains("intermediate_output"), "got {err}");
+        }
+    }
+
+    /// Version-prefix handling at the envelope boundary: legacy and v0 through
+    /// bincode, SIMD-0385 v1 through its wire layout, anything else refused with
+    /// the reason.
+    mod version_prefixes {
         use super::*;
         use solana_hash::Hash;
         use solana_message::MESSAGE_VERSION_PREFIX;
@@ -2932,93 +3246,66 @@ mod tests {
             bytes
         }
 
-        /// A `v1` payload must be named as such, not reported as a bincode EOF.
+        /// A spec-shaped v1 transaction decodes as v1.
         #[test]
-        fn rejects_simd385_v1_with_an_unsupported_version_error() {
-            let err = SolanaTransactionWrapper::from_string(&hex::encode(build_v1(1, 3, 12)))
-                .expect_err("v1 must not parse");
-
-            assert!(
-                matches!(err, TransactionParseError::UnsupportedVersion(_)),
-                "expected UnsupportedVersion, got {err:?}"
-            );
-            assert!(err.to_string().contains("SIMD-0385"), "got {err}");
+        fn decodes_a_spec_shaped_v1_transaction() {
+            let wrapper = SolanaTransactionWrapper::from_string(&hex::encode(build_v1(1, 3, 12)))
+                .expect("v1 must parse");
+            assert_eq!(wrapper.transaction_type(), "Solana (V1)");
         }
 
-        /// Sweeps `build_v1`'s signature/address/instruction-data-length knobs
-        /// across the SIMD-0385 caps (and the 4096-byte size cap) and confirms
-        /// every resulting payload is rejected, never decoded as legacy or
-        /// versioned. Up to `PACKET_DATA_SIZE` the rejection names `v1` after
-        /// both decoders fail; between there and `V1_MAX_TRANSACTION_SIZE` the
-        /// size gate names `v1` itself; past 4096 it is "too large" for
-        /// everything. The reason none of these ever decode is
-        /// arithmetic, not shape: the `0x81` leading byte forces short_vec's
-        /// outer signature count to be at least 129, which alone needs
-        /// 129 * 64 = 8256 signature bytes, far past either cap. The sweep
-        /// still guards against `build_v1` emitting an over-cap payload for
-        /// some knob combination, or against the classification becoming
-        /// shape-sensitive in a way that misfires for a subset of these.
+        /// Sweeps `build_v1`'s knobs across the size caps: every v1 transaction up
+        /// to `V1_MAX_TRANSACTION_SIZE` decodes as v1, including those past a
+        /// packet; past it, every one is refused for its size.
         #[test]
-        fn rejects_v1_across_the_whole_legal_envelope() {
-            let mut as_v1 = 0;
-            let mut as_v1_over_packet = 0;
-            let mut as_oversized = 0;
+        fn decodes_v1_up_to_the_v1_cap_and_refuses_it_past() {
+            let mut over_packet = 0;
+            let mut oversized = 0;
             for sigs in [1u8, 2, 3, 12] {
                 for addrs in [2u8, 3, 8, 64] {
                     for data in [0u16, 12, 200, 1000, 3000, 4000] {
                         let tx = build_v1(sigs, addrs, data);
-                        let err = SolanaTransactionWrapper::from_string(&hex::encode(&tx))
-                            .expect_err("v1 must not parse");
+                        let result = SolanaTransactionWrapper::from_string(&hex::encode(&tx));
                         if tx.len() > V1_MAX_TRANSACTION_SIZE {
+                            let err = result.expect_err("over the v1 cap");
                             assert!(
                                 matches!(err, TransactionParseError::InvalidFormat(_)),
                                 "sigs={sigs} addrs={addrs} data={data}: got {err:?}"
                             );
-                            as_oversized += 1;
+                            oversized += 1;
                         } else {
-                            assert!(
-                                matches!(err, TransactionParseError::UnsupportedVersion(_)),
-                                "sigs={sigs} addrs={addrs} data={data}: got {err:?}"
-                            );
-                            assert!(err.to_string().contains("SIMD-0385"), "got {err}");
+                            let wrapper = result.unwrap_or_else(|e| {
+                                panic!("sigs={sigs} addrs={addrs} data={data}: {e}")
+                            });
+                            assert_eq!(wrapper.transaction_type(), "Solana (V1)");
                             if tx.len() > PACKET_DATA_SIZE {
-                                as_v1_over_packet += 1;
-                            } else {
-                                as_v1 += 1;
+                                over_packet += 1;
                             }
                         }
                     }
                 }
             }
-            assert!(as_v1 > 20, "too few v1 rejections: {as_v1} cases");
             assert!(
-                as_v1_over_packet > 20,
-                "too few over-packet v1 rejections: {as_v1_over_packet} cases"
+                over_packet > 20,
+                "too few over-packet v1 cases: {over_packet}"
             );
-            assert!(
-                as_oversized > 5,
-                "too few size rejections: {as_oversized} cases"
-            );
+            assert!(oversized > 5, "too few oversized cases: {oversized}");
         }
 
-        /// Reviewer's case on #567: a v1 transaction may legitimately exceed
-        /// a packet (up to 4096 bytes), so past `PACKET_DATA_SIZE` the size
-        /// gate must still name v1, not call it "too large".
+        /// Trailing bytes after a v1 transaction are refused, not ignored.
         #[test]
-        fn over_packet_v1_is_named_v1_not_too_large() {
-            let tx = build_v1(1, 3, 3000);
-            assert!(tx.len() > PACKET_DATA_SIZE && tx.len() <= V1_MAX_TRANSACTION_SIZE);
+        fn refuses_trailing_bytes_after_a_v1_transaction() {
+            let mut tx = build_v1(1, 3, 12);
+            tx.push(0);
             let err = SolanaTransactionWrapper::from_string(&hex::encode(&tx))
-                .expect_err("v1 must not parse");
+                .expect_err("trailing bytes must not parse");
             assert!(
-                matches!(err, TransactionParseError::UnsupportedVersion(_)),
-                "expected UnsupportedVersion, got {err:?}"
+                matches!(err, TransactionParseError::DecodeError(_)),
+                "got {err:?}"
             );
-            assert!(err.to_string().contains("SIMD-0385"), "got {err}");
         }
 
-        /// Past the v1 cap the marker no longer earns the v1 name: nothing
-        /// valid on-chain is that large in any format.
+        /// Past the v1 cap a leading 0x81 is refused for its size.
         #[test]
         fn a_v1_marker_past_the_v1_cap_is_too_large() {
             let mut tx = build_v1(1, 3, 3000);
@@ -3033,7 +3320,7 @@ mod tests {
                 matches!(err, TransactionParseError::InvalidFormat(_)),
                 "expected the size error, got {err:?}"
             );
-            assert!(err.to_string().contains("1232"), "got {err}");
+            assert!(err.to_string().contains("4096"), "got {err}");
         }
 
         /// A legacy/v0-framed envelope carrying a message version we do not
@@ -3081,10 +3368,8 @@ mod tests {
         }
 
         /// A legacy transaction whose outer compact-u16 signature count happens
-        /// to encode to a leading `0x81` byte (129 signatures, congruent to 1
-        /// mod 128) is over 8 KiB, so the size gate refuses it before the `v1`
-        /// leading-byte check can misread it. The error names the packet
-        /// limit, not `v1`.
+        /// to encode to a leading `0x81` byte (129 signatures) is over 8 KiB, so
+        /// it is refused for its size before any decoder runs.
         #[test]
         fn refuses_legacy_with_129_signatures_for_size_not_as_v1() {
             let message = Message {
@@ -3112,17 +3397,16 @@ mod tests {
                 "sanity check: 129 outer signatures must encode to a leading 0x81 byte"
             );
 
+            assert!(bytes.len() > V1_MAX_TRANSACTION_SIZE);
             let err = SolanaTransactionWrapper::from_string(&hex::encode(&bytes))
-                .expect_err("129 signatures cannot fit in a packet");
+                .expect_err("129 signatures cannot fit any transaction");
             assert!(
                 matches!(err, TransactionParseError::InvalidFormat(_)),
                 "expected the size error, got {err:?}"
             );
-            assert!(err.to_string().contains("1232"), "got {err}");
         }
 
-        /// The v1 marker check runs after both decoders, so guard that a real v0
-        /// transaction still decodes as v0.
+        /// A real v0 transaction still decodes as v0.
         #[test]
         fn still_accepts_v0() {
             let tx = VersionedTransaction {
