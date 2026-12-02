@@ -4,7 +4,7 @@
 # chain called `foo`:
 #   {chain}    foo   crate dir suffix, Cargo feature, CLI --chain value
 #   {Variant}  Foo   visualsign::registry::Chain::Foo (override with --variant)
-#   {CHAIN}    FOO   proto CHAIN_FOO
+#   {CHAIN}    FOO   proto CHAIN_FOO (`foo-bar` gives FOO_BAR, FooBar, foo_bar)
 #   {snake}    foo   Rust crate name suffix (visualsign_foo)
 # A description may also use {path}, the filled-in path of its own entry.
 #

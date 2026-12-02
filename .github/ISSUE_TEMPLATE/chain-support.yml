@@ -24,7 +24,7 @@ body:
     id: variant
     attributes:
       label: Rust variant
-      description: "`visualsign::registry::Chain::<Variant>`. Leave empty if it's the chain name capitalised."
+      description: "`visualsign::registry::Chain::<Variant>`. Leave empty if it's the chain name in PascalCase (`foo-bar` -> `FooBar`)."
       placeholder: Near
     validations:
       required: false

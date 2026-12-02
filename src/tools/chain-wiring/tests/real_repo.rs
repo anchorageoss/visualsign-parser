@@ -1,7 +1,7 @@
 //! The CI gate: every chain in this repo is fully wired, except the gaps
 //! listed in `known-gaps.toml`, and every listed gap is still a gap (so the
 //! list only shrinks). A chain with no section of its own inherits only the
-//! repo-wide default-set gaps, the same rule `pr-check` applies to a new crate.
+//! repo-wide default-set gaps, the same rule `pr-check` applies.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use chain_wiring::pr::{allowed_gaps, parse_known_gaps};
@@ -43,7 +43,7 @@ fn every_chain_is_wired_except_known_gaps() {
     for chain in &chains {
         let report = check_with(&rules, &root, &Names::new(chain, None).unwrap()).unwrap();
         let has_section = known.contains_key(chain);
-        let allowed = allowed_gaps(chain, !has_section, &known, &repo_wide);
+        let allowed = allowed_gaps(chain, false, &known, &repo_wide);
         let missing = report.missing_ids();
         for item in report
             .items

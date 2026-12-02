@@ -32,17 +32,18 @@ pub fn added_gaps(base: &KnownGaps, head: &KnownGaps) -> Vec<(String, String)> {
     out
 }
 
-/// The gaps `chain` may have. An existing chain gets its own `known-gaps.toml`
-/// entries. A new chain gets none, except `repo_wide` checks (ones that don't
-/// depend on the chain) that some existing chain already lists.
+/// The gaps `chain` may have. An existing chain with a `known-gaps.toml`
+/// section gets its own entries. A new chain, or one without a section, gets
+/// only the `repo_wide` checks (ones that don't depend on the chain) that some
+/// chain already lists.
 pub fn allowed_gaps(
     chain: &str,
     is_new: bool,
     known: &KnownGaps,
     repo_wide: &[&str],
 ) -> BTreeMap<String, String> {
-    if !is_new {
-        return known.get(chain).cloned().unwrap_or_default();
+    if let Some(own) = known.get(chain).filter(|_| !is_new) {
+        return own.clone();
     }
     let mut out = BTreeMap::new();
     for id in repo_wide {
@@ -239,14 +240,28 @@ pub fn missing_policy(body: &str) -> Vec<&'static str> {
     out
 }
 
-/// Whether the body's "C dependencies" section says the crate is C-free.
+/// Whether the body's "C dependencies" section says the crate is C-free. A
+/// claim negated earlier in its clause ("Not C-free: ...", "isn't C-free")
+/// doesn't count.
 pub fn claims_c_free(body: &str) -> bool {
-    let Ok(re) = Regex::new(r"(?i)\bc[- ]free\b|\bno c (dependenc|deps?\b)") else {
+    let (Ok(claim), Ok(negation)) = (
+        Regex::new(r"(?i)\bc[- ]free\b|\bno c (dependenc|deps?\b)"),
+        Regex::new(r"(?i)\bnot\b|n't\b|\bnever\b"),
+    ) else {
         return false;
+    };
+    let affirms = |line: &str| {
+        claim.find_iter(line).any(|m| {
+            let before = &line[..m.start()];
+            let clause = before
+                .rfind(['.', ';', ':', '!', '?', ','])
+                .map_or(before, |i| &before[i + 1..]);
+            !negation.is_match(clause)
+        })
     };
     sections(body)
         .iter()
-        .any(|(h, text)| is_c_deps(h) && (re.is_match(text) || re.is_match(h)))
+        .any(|(h, text)| is_c_deps(h) && (text.lines().any(affirms) || affirms(h)))
 }
 
 /// A slot this PR claims that another open PR also claims, under another name
@@ -389,7 +404,10 @@ mod tests {
             foo.into_iter().collect::<Vec<_>>(),
             [("oss".to_string(), "repo-wide: o".to_string())]
         );
-        assert!(allowed_gaps("foo", false, &known, &["oss"]).is_empty());
+        // An existing chain without a section inherits the repo-wide gaps too.
+        let bar = allowed_gaps("bar", false, &known, &["oss"]);
+        assert_eq!(bar.keys().collect::<Vec<_>>(), ["oss"]);
+        assert!(allowed_gaps("bar", false, &known, &[]).is_empty());
     }
 
     const GOOD_BODY: &str = "## Summary\n\nAdds Foo.\n\n## Default-on or opt-in\n\nOpt-in.\n\n### NETWORK TRUST\n\nchain id is signed\n\n**C dependencies:**\n\nC-free: `cargo tree` prints nothing.\n\nTracks #123\n";
@@ -427,6 +445,18 @@ mod tests {
             "# C dependencies\nsecp256k1-sys via bitcoin, no pure-Rust option.\n"
         ));
         assert!(!claims_c_free("# Summary\nThis crate is C-free.\n"));
+        assert!(!claims_c_free(
+            "## C dependencies\nNot C-free: secp256k1-sys compiles C.\n"
+        ));
+        assert!(!claims_c_free(
+            "## C dependencies\nThe crate isn't C-free.\n"
+        ));
+        assert!(!claims_c_free(
+            "## C dependencies\nIt is never c-free on iOS.\n"
+        ));
+        assert!(claims_c_free(
+            "## C dependencies\nC-free; it does not pull in cc.\n"
+        ));
     }
 
     const PROTO: &str = "syntax = \"proto3\";\nenum Chain {\n  CHAIN_UNSPECIFIED = 0;\n  CHAIN_SOLANA = 1;\n  CHAIN_NEAR = 6;\n\n  reserved 7 to 998;\n}\nenum Other {\n  CHAIN_FAKE = 3;\n}\n";

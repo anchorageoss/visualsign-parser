@@ -266,35 +266,40 @@ impl Rules {
 pub struct Names {
     /// `foo-bar`: crate dir suffix, Cargo feature, CLI value.
     pub chain: String,
-    /// `FooBar`... or whatever `--variant` says: the Rust enum variant.
+    /// `FooBar`, or whatever `--variant` says: the Rust enum variant.
     pub variant: String,
-    /// `FOO-BAR`: the proto enum suffix.
+    /// `FOO_BAR`: the proto enum suffix.
     pub upper: String,
     /// `foo_bar`: the Rust crate name suffix.
     pub snake: String,
 }
 
 impl Names {
-    /// `variant` defaults to `chain` with its first letter upper-cased.
+    /// `variant` defaults to `chain` in PascalCase (`foo-bar` -> `FooBar`), the
+    /// name prost generates for `CHAIN_FOO_BAR`.
     pub fn new(chain: &str, variant: Option<&str>) -> Result<Names, Error> {
         let chain_ok = !chain.is_empty()
             && chain
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            && chain.starts_with(|c: char| c.is_ascii_lowercase());
+            && chain.starts_with(|c: char| c.is_ascii_lowercase())
+            && !chain.split('-').any(str::is_empty);
         if !chain_ok {
             return Err(Error::BadName(format!(
-                "chain {chain:?}: use lowercase ASCII letters, digits and '-', starting with a letter"
+                "chain {chain:?}: use lowercase ASCII letters, digits and single '-' between words, starting with a letter"
             )));
         }
         let variant = match variant {
             Some(v) => v.to_string(),
-            None => {
-                let mut cs = chain.chars();
-                cs.next()
-                    .map(|c| c.to_ascii_uppercase().to_string() + cs.as_str())
-                    .unwrap_or_default()
-            }
+            None => chain
+                .split('-')
+                .map(|w| {
+                    let mut cs = w.chars();
+                    cs.next()
+                        .map(|c| c.to_ascii_uppercase().to_string() + cs.as_str())
+                        .unwrap_or_default()
+                })
+                .collect(),
         };
         let variant_ok = !variant.is_empty()
             && variant
@@ -306,11 +311,12 @@ impl Names {
                 "variant {variant:?}: use an ASCII Rust identifier starting with an upper-case letter (pass --variant)"
             )));
         }
+        let snake = chain.replace('-', "_");
         Ok(Names {
             chain: chain.to_string(),
             variant,
-            upper: chain.to_ascii_uppercase(),
-            snake: chain.replace('-', "_"),
+            upper: snake.to_ascii_uppercase(),
+            snake,
         })
     }
 
@@ -641,20 +647,35 @@ fn file_has_line(path: &Path, re: &Regex) -> bool {
     read_text(path).is_some_and(|t| t.lines().any(|l| re.is_match(l)))
 }
 
-/// The features a line like `default = ["a", "b"]` or `ARG CHAIN_FEATURES="a b"` lists.
+/// The chain features in a manifest's `[features].default`, or in a line like
+/// `ARG CHAIN_FEATURES="a b"`.
 pub fn extract_set(text: &str, extract: Extract, not_chains: &[String]) -> BTreeSet<String> {
-    let (re, drop): (&str, &[String]) = match extract {
-        Extract::CargoDefault => (r"^default *= *\[(.*)\]", not_chains),
-        Extract::ChainFeaturesArg => (r#"^ARG CHAIN_FEATURES="(.*)""#, &[]),
+    let (all, drop): (Vec<String>, &[String]) = match extract {
+        Extract::CargoDefault => (
+            toml::from_str::<toml::Value>(text)
+                .ok()
+                .and_then(|v| v.get("features")?.get("default")?.as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|f| f.as_str().map(str::to_string))
+                .collect(),
+            not_chains,
+        ),
+        Extract::ChainFeaturesArg => {
+            let Ok(re) = Regex::new(r#"^ARG CHAIN_FEATURES="(.*)""#) else {
+                return BTreeSet::new();
+            };
+            let found = text
+                .lines()
+                .filter_map(|l| re.captures(l).and_then(|c| c.get(1)))
+                .flat_map(|m| m.as_str().split(' '))
+                .map(str::to_string)
+                .collect();
+            (found, &[])
+        }
     };
-    let Ok(re) = Regex::new(re) else {
-        return BTreeSet::new();
-    };
-    text.lines()
-        .filter_map(|l| re.captures(l).and_then(|c| c.get(1)))
-        .flat_map(|m| m.as_str().split([' ', ',', '"']))
-        .filter(|s| !s.is_empty() && !drop.iter().any(|d| d == s))
-        .map(str::to_string)
+    all.into_iter()
+        .filter(|s| !s.is_empty() && !drop.contains(s))
         .collect()
 }
 
@@ -791,13 +812,14 @@ mod tests {
             (n.variant.as_str(), n.upper.as_str(), n.snake.as_str()),
             ("Near", "NEAR", "near")
         );
-        // A hyphenated chain can't derive a Rust variant; it has to be given.
-        assert!(Names::new("foo-bar", None).is_err());
-        let n = Names::new("foo-bar", Some("FooBar")).unwrap();
+        let n = Names::new("foo-bar", None).unwrap();
         assert_eq!(
             (n.variant.as_str(), n.upper.as_str(), n.snake.as_str()),
-            ("FooBar", "FOO-BAR", "foo_bar")
+            ("FooBar", "FOO_BAR", "foo_bar")
         );
+        assert!(Names::new("foo--bar", None).is_err());
+        assert!(Names::new("foo-", None).is_err());
+        assert_eq!(Names::new("xrp", Some("XRP")).unwrap().upper, "XRP");
     }
 
     #[test]
@@ -822,6 +844,11 @@ mod tests {
         let skip = vec!["vsock".to_string()];
         let cargo = "[features]\ndefault = [\"b\", \"a\", \"vsock\"]\nother = []\n";
         let set: Vec<_> = extract_set(cargo, Extract::CargoDefault, &skip)
+            .into_iter()
+            .collect();
+        assert_eq!(set, ["a", "b"]);
+        let multiline = "[features]\ndefault = [\n  \"b\",\n  \"a\", # note\n  \"vsock\",\n]\n";
+        let set: Vec<_> = extract_set(multiline, Extract::CargoDefault, &skip)
             .into_iter()
             .collect();
         assert_eq!(set, ["a", "b"]);
