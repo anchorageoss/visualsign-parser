@@ -78,7 +78,11 @@ struct InstructionAccounts {
     remaining: Vec<String>,
 }
 
-fn build_named_accounts(idl: &Idl, instruction_data: &[u8], accounts: &[String]) -> InstructionAccounts {
+fn build_named_accounts(
+    idl: &Idl,
+    instruction_data: &[u8],
+    accounts: &[String],
+) -> InstructionAccounts {
     let mut result = InstructionAccounts {
         named: BTreeMap::new(),
         remaining: Vec::new(),
@@ -206,7 +210,9 @@ mod tests {
     }
 
     fn keys(n: usize) -> Vec<String> {
-        (0..n).map(|_| solana_pubkey::Pubkey::new_unique().to_string()).collect()
+        (0..n)
+            .map(|_| solana_pubkey::Pubkey::new_unique().to_string())
+            .collect()
     }
 
     #[test]
