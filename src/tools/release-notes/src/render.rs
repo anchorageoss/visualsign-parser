@@ -109,6 +109,19 @@ impl Style {
         }
     }
 
+    /// Free text (PR titles, notes, names) made safe for the style. Slack mrkdwn treats
+    /// `<...>` as a link or mention (`<!channel>`) and `&` as an entity, so those three
+    /// are escaped everywhere, code spans included; Markdown is left as written.
+    fn text(self, s: &str) -> String {
+        match self {
+            Style::Slack => s
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+            Style::Markdown => s.to_string(),
+        }
+    }
+
     fn bullet(self) -> &'static str {
         match self {
             Style::Slack => "\u{2022} ",
@@ -166,7 +179,10 @@ pub fn render(release: &Release, style: Style, audience: Audience, footer: Optio
         for s in &e.sections {
             let key = match s {
                 Section::Chain(c) => {
-                    let new = release.chains.iter().any(|r| &r.name == c && r.new);
+                    let new = release
+                        .chains
+                        .iter()
+                        .any(|r| &r.name == c && r.new && r.enabled());
                     (if new { 0 } else { 1 }, c.clone())
                 }
                 Section::Core => (2, String::new()),
@@ -185,7 +201,11 @@ pub fn render(release: &Release, style: Style, audience: Audience, footer: Optio
         };
         out.push_str(&format!("\n{}\n", style.bold(&heading)));
         for e in entries {
-            out.push_str(&format!("{b}{} ({})\n", e.line, credit(style, audience, e)));
+            out.push_str(&format!(
+                "{b}{} ({})\n",
+                style.text(&e.line),
+                credit(style, audience, e)
+            ));
         }
     }
 
@@ -197,7 +217,7 @@ pub fn render(release: &Release, style: Style, audience: Audience, footer: Optio
     if !notes.is_empty() {
         out.push_str(&format!("\n{}\n", style.bold("Integrator notes")));
         for e in notes {
-            let text = e.integrator_note.clone().unwrap_or_else(|| e.line.clone());
+            let text = style.text(e.integrator_note.as_deref().unwrap_or(&e.line));
             out.push_str(&format!(
                 "{b}{text} ({})\n",
                 style.link(&e.url, &format!("#{}", e.number))
@@ -209,7 +229,7 @@ pub fn render(release: &Release, style: Style, audience: Audience, footer: Optio
     if !thanks.is_empty() {
         out.push_str(&format!(
             "\nThanks to everyone who contributed to this release: {}.\n",
-            thanks.join(", ")
+            style.text(&thanks.join(", "))
         ));
     }
 
@@ -223,10 +243,13 @@ fn credit(style: Style, audience: Audience, e: &Entry) -> String {
     let mut parts = vec![style.link(&e.url, &format!("#{}", e.number))];
     // A bot-authored PR has no author to credit.
     if !e.author.is_empty() {
-        parts.push(e.author.clone());
+        parts.push(style.text(&e.author));
     }
     if audience == Audience::Internal && !e.co_authors.is_empty() {
-        parts.push(format!("co-author {}", e.co_authors.join(", ")));
+        parts.push(format!(
+            "co-author {}",
+            style.text(&e.co_authors.join(", "))
+        ));
     }
     parts.join(", ")
 }
@@ -346,6 +369,33 @@ Thanks to everyone who contributed to this release: alice, bob, carol.
         assert!(
             got.contains("- Pin workflows ([#3](https://github.com/o/r/pull/3), co-author erin)\n")
         );
+    }
+
+    #[test]
+    fn slack_escapes_control_characters_in_free_text() {
+        let mut r = release();
+        r.entries[0].line = "Parse `Vec<u8>` & ping <!channel>".into();
+        r.entries[1].integrator_note = Some("Use <b> & <@U123>".into());
+        r.entries[1].co_authors = vec!["<!here>".into()];
+        let got = render(&r, Style::Slack, Audience::Internal, None);
+        assert!(got.contains("\u{2022} Parse `Vec&lt;u8&gt;` &amp; ping &lt;!channel&gt; (<https://github.com/o/r/pull/1|#1>, alice)\n"));
+        assert!(got.contains("\u{2022} Use &lt;b&gt; &amp; &lt;@U123&gt; ("));
+        assert!(got.contains("co-author &lt;!here&gt;"));
+        assert!(
+            !got.contains("<!channel>") && !got.contains("<!here>") && !got.contains("<@U123>")
+        );
+
+        let md = render(&r, Style::Markdown, Audience::Public, None);
+        assert!(md.contains("- Parse `Vec<u8>` & ping <!channel> ("));
+    }
+
+    #[test]
+    fn opt_in_chain_section_is_not_marked_new() {
+        let mut r = release();
+        r.entries[0].sections = vec![Section::Chain("cosmos".into())];
+        let got = render(&r, Style::Markdown, Audience::Public, None);
+        assert!(got.contains("\n**Cosmos**\n"), "{got}");
+        assert!(!got.contains("Cosmos (new)"));
     }
 
     #[test]

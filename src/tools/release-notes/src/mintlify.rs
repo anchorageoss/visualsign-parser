@@ -72,34 +72,12 @@ pub fn plan(release: &Release, date: &str, scope: Scope, docs: &dyn Docs) -> Res
         return Ok(plan);
     }
 
-    // Reads see earlier edits in this plan, so several edits to one file compose.
-    let read = |plan: &Plan, path: &str| -> Option<String> {
-        plan.get(Path::new(path))
-            .cloned()
-            .or_else(|| docs.read(path))
-    };
+    let read = |plan: &Plan, path: &str| read_planned(plan, docs, path);
     let mut docs_json =
         read(&plan, DOCS_JSON).context("docs.json not found; is --write-mintlify the docs dir?")?;
 
     for chain in &new_chains {
-        let page = format!("changelog/{}.mdx", chain.name);
-        if read(&plan, &page).is_none() {
-            plan.insert(
-                page.into(),
-                chain_changelog_page(&chain.display, &chain.name),
-            );
-            docs_json = add_nav_page(
-                &docs_json,
-                CHAIN_STREAMS_GROUP,
-                &format!("changelog/{}", chain.name),
-                Position::End,
-            )?;
-        }
-        if let Some(index) = read(&plan, CHANGELOG_INDEX)
-            && let Some(updated) = add_changelog_card(&index, &chain.display, &chain.name)
-        {
-            plan.insert(CHANGELOG_INDEX.into(), updated);
-        }
+        ensure_chain_page(&mut plan, docs, &mut docs_json, chain)?;
 
         let chain_doc = read(&plan, &format!("chains/{}.mdx", chain.name));
         let summary = chain_doc
@@ -149,10 +127,17 @@ pub fn plan(release: &Release, date: &str, scope: Scope, docs: &dyn Docs) -> Res
             Section::Core if scope == Scope::All => "changelog/core.mdx".to_string(),
             Section::Core | Section::Tooling => continue,
         };
+        if read(&plan, &page).is_none()
+            && let Section::Chain(c) = &section
+            && let Some(chain) = release.chains.iter().find(|r| &r.name == c && r.enabled())
+        {
+            // An enabled chain always gets a changelog page, even one enabled before
+            // this tool started writing them.
+            ensure_chain_page(&mut plan, docs, &mut docs_json, chain)?;
+        }
         let Some(existing) = read(&plan, &page) else {
-            eprintln!(
-                "skipping {page}: no such changelog page (add one to publish this chain's entries)"
-            );
+            // Opt-in chains (not in the default build) have no public changelog page.
+            eprintln!("skipping {page}: not an enabled chain and no such changelog page");
             continue;
         };
         let block = update_block(
@@ -173,6 +158,43 @@ pub fn plan(release: &Release, date: &str, scope: Scope, docs: &dyn Docs) -> Res
         plan.insert(DOCS_JSON.into(), docs_json);
     }
     Ok(plan)
+}
+
+/// A docs file as this plan leaves it: reads see earlier edits in the plan, so several
+/// edits to one file compose.
+fn read_planned(plan: &Plan, docs: &dyn Docs, path: &str) -> Option<String> {
+    plan.get(Path::new(path))
+        .cloned()
+        .or_else(|| docs.read(path))
+}
+
+/// Give `chain` a changelog page, a nav entry and a card on the changelog index, each
+/// only if it is missing.
+fn ensure_chain_page(
+    plan: &mut Plan,
+    docs: &dyn Docs,
+    docs_json: &mut String,
+    chain: &ChainRow,
+) -> Result<()> {
+    let page = format!("changelog/{}.mdx", chain.name);
+    if read_planned(plan, docs, &page).is_none() {
+        plan.insert(
+            page.into(),
+            chain_changelog_page(&chain.display, &chain.name),
+        );
+        *docs_json = add_nav_page(
+            docs_json,
+            CHAIN_STREAMS_GROUP,
+            &format!("changelog/{}", chain.name),
+            Position::End,
+        )?;
+    }
+    if let Some(index) = read_planned(plan, docs, CHANGELOG_INDEX)
+        && let Some(updated) = add_changelog_card(&index, &chain.display, &chain.name)
+    {
+        plan.insert(CHANGELOG_INDEX.into(), updated);
+    }
+    Ok(())
 }
 
 fn entries_in<'a>(release: &'a Release, section: &Section) -> Vec<&'a Entry> {
@@ -677,6 +699,23 @@ mod tests {
         assert!(!plan.contains_key(&path("changelog/core.mdx")));
         assert!(plan.contains_key(&path("changelog/bitcoin.mdx")));
         assert!(plan.contains_key(&path("blog/2026-10-27-bitcoin-support.mdx")));
+    }
+
+    #[test]
+    fn enabled_chain_without_a_changelog_page_gets_one() {
+        // bitcoin was enabled before this release, but the docs never got its page.
+        let mut r = release();
+        r.chains[0].new = false;
+        let plan = plan(&r, "2026-10-27", Scope::All, &docs()).unwrap();
+        let btc = &plan[&path("changelog/bitcoin.mdx")];
+        assert!(btc.starts_with("---\ntitle: \"Changelog \u{2014} Bitcoin\""));
+        assert!(btc.contains("description=\"v1.1.0\""));
+        assert!(plan[&path("docs.json")].contains("\"changelog/bitcoin\""));
+        assert!(plan[&path("changelog.mdx")].contains("href=\"/changelog/bitcoin\""));
+        assert!(
+            !plan.keys().any(|p| p.starts_with("blog")),
+            "not new: no post"
+        );
     }
 
     #[test]

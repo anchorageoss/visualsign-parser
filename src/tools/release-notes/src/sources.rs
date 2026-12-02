@@ -9,19 +9,14 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::chains::{
-    ChainSurface, crates_from_dir_listing, parse_chain_features, parse_default_features,
-    parse_proto_chains,
+    APP_CARGO_TOML, APP_CONTAINERFILE, CHAIN_PARSERS_DIR, ChainSurface, PROTO,
+    crates_from_dir_listing, parse_chain_features, parse_default_features, parse_proto_chains,
 };
 use crate::entries::{
     CoAuthor, co_author_trailers, display_line, integrator_note, is_bot, is_breaking,
     pr_number_from_subject, sections_for,
 };
 use crate::render::{Entry, Release};
-
-const CHAIN_PARSERS_DIR: &str = "src/chain_parsers";
-const APP_CARGO_TOML: &str = "src/parser/app/Cargo.toml";
-const APP_CONTAINERFILE: &str = "images/parser_app/Containerfile";
-const PROTO: &str = "proto/parser/parser.proto";
 
 pub struct Git<'a> {
     pub dir: &'a Path,
@@ -52,27 +47,55 @@ impl Git<'_> {
             .to_string())
     }
 
-    /// File contents at a ref; empty when the file doesn't exist there.
-    pub fn show(&self, rev: &str, path: &str) -> String {
-        self.run(&["show", &format!("{rev}:{path}")])
-            .unwrap_or_default()
+    /// `rev` resolved to a commit SHA; fails when it doesn't name a commit.
+    fn commit(&self, rev: &str) -> Result<String> {
+        Ok(self
+            .run(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ])
+            .with_context(|| format!("{rev} is not a commit"))?
+            .trim()
+            .to_string())
     }
 
-    pub fn chain_surface(&self, rev: &str) -> ChainSurface {
-        ChainSurface {
-            crates: crates_from_dir_listing(
-                &self
-                    .run(&[
-                        "ls-tree",
-                        "--name-only",
-                        &format!("{rev}:{CHAIN_PARSERS_DIR}"),
-                    ])
-                    .unwrap_or_default(),
-            ),
-            app_default: parse_default_features(&self.show(rev, APP_CARGO_TOML)),
-            image_features: parse_chain_features(&self.show(rev, APP_CONTAINERFILE)),
-            proto: parse_proto_chains(&self.show(rev, PROTO)),
+    /// Whether `path` exists at `commit` (a resolved SHA, so a failure means the path
+    /// is absent rather than the ref being bad).
+    fn exists(&self, commit: &str, path: &str) -> bool {
+        self.run(&["cat-file", "-e", &format!("{commit}:{path}")])
+            .is_ok()
+    }
+
+    /// File contents at a resolved commit; empty when the file doesn't exist there.
+    /// Any other git failure is an error.
+    fn file(&self, commit: &str, path: &str) -> Result<String> {
+        if !self.exists(commit, path) {
+            return Ok(String::new());
         }
+        self.run(&["show", &format!("{commit}:{path}")])
+    }
+
+    /// The chain surface at `rev`. Paths missing at `rev` read as empty; the caller
+    /// decides whether that is acceptable (see [`ChainSurface::check_release`]).
+    pub fn chain_surface(&self, rev: &str) -> Result<ChainSurface> {
+        let commit = self.commit(rev)?;
+        let crates = if self.exists(&commit, CHAIN_PARSERS_DIR) {
+            crates_from_dir_listing(&self.run(&[
+                "ls-tree",
+                "--name-only",
+                &format!("{commit}:{CHAIN_PARSERS_DIR}"),
+            ])?)
+        } else {
+            Default::default()
+        };
+        Ok(ChainSurface {
+            crates,
+            app_default: parse_default_features(&self.file(&commit, APP_CARGO_TOML)?),
+            image_features: parse_chain_features(&self.file(&commit, APP_CONTAINERFILE)?),
+            proto: parse_proto_chains(&self.file(&commit, PROTO)?),
+        })
     }
 
     /// First-parent commits in `from..to`, oldest first, as (sha, subject).
@@ -156,8 +179,13 @@ pub fn gh_pr(repo: &str, number: u64) -> Result<PullRequest> {
 
 /// Everything the announcement needs for `from..to`.
 pub fn collect(git: &Git<'_>, repo: &str, from: &str, to: &str) -> Result<Release> {
-    let at = git.chain_surface(to);
-    let previous = git.chain_surface(from);
+    let at = git.chain_surface(to)?;
+    // The release being announced must have a readable surface; a missing path there
+    // means the layout moved and every chain would read as opt-in.
+    at.check_release(to)?;
+    // The previous tag may predate the feature lists (tags before v0.700.0 have
+    // neither), so its surface is allowed to be partial; see `ChainSurface::was_enabled`.
+    let previous = git.chain_surface(from)?;
     let known: BTreeSet<String> = at
         .crates
         .iter()
@@ -268,4 +296,120 @@ fn run(cmd: &mut Command, program: &str, args: &[&str]) -> Result<String> {
         );
     }
     String::from_utf8(out.stdout).with_context(|| format!("{program} output is not UTF-8"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// A throwaway git repo under the system temp dir, removed on drop.
+    struct Repo(PathBuf);
+
+    impl Repo {
+        fn new(name: &str) -> Repo {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "release-notes-{name}-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let repo = Repo(dir);
+            repo.git(&["init", "-q"]);
+            repo
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.0)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "tag.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        }
+
+        fn write(&self, path: &str, contents: &str) {
+            let full = self.0.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, contents).unwrap();
+        }
+
+        fn commit_and_tag(&self, tag: &str) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", tag]);
+            self.git(&["tag", tag]);
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_surface(repo: &Repo) {
+        repo.write(
+            &format!("{CHAIN_PARSERS_DIR}/visualsign-near/Cargo.toml"),
+            "",
+        );
+        repo.write(
+            APP_CARGO_TOML,
+            "[features]\ndefault = [\"near\"]\nnear = []\n",
+        );
+        repo.write(APP_CONTAINERFILE, "ARG CHAIN_FEATURES=\"near\"\n");
+    }
+
+    #[test]
+    fn chain_surface_reads_the_layout_at_a_tag() {
+        let repo = Repo::new("surface");
+        repo.commit_and_tag("v0");
+        write_surface(&repo);
+        repo.commit_and_tag("v1");
+        let git = Git { dir: &repo.0 };
+
+        let at = git.chain_surface("v1").unwrap();
+        assert_eq!(at.enabled().into_iter().collect::<Vec<_>>(), ["near"]);
+        at.check_release("v1").unwrap();
+
+        // Missing paths at an older tag read as empty rather than failing.
+        let before = git.chain_surface("v0").unwrap();
+        assert!(before.crates.is_empty() && before.app_default.is_empty());
+
+        assert!(git.chain_surface("no-such-tag").is_err());
+    }
+
+    #[test]
+    fn collect_fails_when_the_release_surface_is_empty() {
+        let repo = Repo::new("moved");
+        write_surface(&repo);
+        repo.commit_and_tag("v1");
+        // The layout moves: the paths the surface is read from no longer exist.
+        repo.git(&["rm", "-q", "-r", "src", "images"]);
+        repo.write("moved/Cargo.toml", "[features]\ndefault = [\"near\"]\n");
+        repo.commit_and_tag("v2");
+        let git = Git { dir: &repo.0 };
+
+        // Fails before any PR lookup, so no `gh` is needed.
+        let err = collect(&git, "o/r", "v1", "v2").err().unwrap();
+        assert!(err.to_string().contains(CHAIN_PARSERS_DIR), "{err}");
+    }
 }

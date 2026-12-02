@@ -5,7 +5,14 @@
 
 use std::collections::BTreeSet;
 
+use anyhow::{Result, bail};
 use serde::Serialize;
+
+/// Repo paths the chain surface is read from.
+pub const CHAIN_PARSERS_DIR: &str = "src/chain_parsers";
+pub const APP_CARGO_TOML: &str = "src/parser/app/Cargo.toml";
+pub const APP_CONTAINERFILE: &str = "images/parser_app/Containerfile";
+pub const PROTO: &str = "proto/parser/parser.proto";
 
 /// Raw chain surface at one ref.
 #[derive(Debug, Default, Clone)]
@@ -20,12 +27,64 @@ pub struct ChainSurface {
     pub proto: BTreeSet<String>,
 }
 
+impl ChainSurface {
+    /// Chains in both the app's default features and the image's `CHAIN_FEATURES`.
+    pub fn enabled(&self) -> BTreeSet<String> {
+        self.app_default
+            .intersection(&self.image_features)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `chain` was in the default build at this ref. Tags from before the
+    /// feature lists existed have neither list; every crate was built in then.
+    fn was_enabled(&self, chain: &str) -> bool {
+        if self.app_default.is_empty() && self.image_features.is_empty() {
+            self.crates.contains(chain)
+        } else {
+            self.app_default.contains(chain) && self.image_features.contains(chain)
+        }
+    }
+
+    /// Fail when the surface of the release being announced looks unreadable: no chain
+    /// crates or no enabled chain means a path moved, and every chain would read as
+    /// opt-in, so `--new-chains-only` would silently write nothing.
+    pub fn check_release(&self, rev: &str) -> Result<()> {
+        if self.crates.is_empty() {
+            bail!(
+                "no visualsign-* chain crates under {} at {rev}; did the directory move?",
+                CHAIN_PARSERS_DIR
+            );
+        }
+        if self.app_default.is_empty() {
+            bail!(
+                "no `default` features in {} at {rev}; did the file move?",
+                APP_CARGO_TOML
+            );
+        }
+        if self.image_features.is_empty() {
+            bail!(
+                "no `ARG CHAIN_FEATURES=` in {} at {rev}; did the file move?",
+                APP_CONTAINERFILE
+            );
+        }
+        if self.enabled().is_empty() {
+            bail!(
+                "no chain is in both {} `default` and {} `CHAIN_FEATURES` at {rev}",
+                APP_CARGO_TOML,
+                APP_CONTAINERFILE
+            );
+        }
+        Ok(())
+    }
+}
+
 /// One chain as the announcement shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChainRow {
     pub name: String,
     pub display: String,
-    /// The crate did not exist at the previous release.
+    /// The chain was not enabled at the previous release (absent, or opt-in there).
     pub new: bool,
     pub app_default: bool,
     pub image: bool,
@@ -48,7 +107,7 @@ pub fn rows(at: &ChainSurface, previous: &ChainSurface) -> Vec<ChainRow> {
         .map(|name| ChainRow {
             name: name.clone(),
             display: display_name(name),
-            new: !previous.crates.contains(name),
+            new: !previous.was_enabled(name),
             app_default: at.app_default.contains(name),
             image: at.image_features.contains(name),
             proto: at.proto.contains(name),
@@ -239,6 +298,8 @@ message M { Chain chain = 1; }
         };
         let previous = ChainSurface {
             crates: set(&["near", "unspecified"]),
+            app_default: set(&["near", "unspecified"]),
+            image_features: set(&["near", "unspecified"]),
             ..Default::default()
         };
         let rows = rows(&at, &previous);
@@ -248,6 +309,70 @@ message M { Chain chain = 1; }
         assert!(rows[1].new && !rows[1].enabled() && !rows[1].proto);
         assert!(!rows[2].new && rows[2].enabled());
         assert_eq!(rows[2].display, "NEAR");
+    }
+
+    fn surface(crates: &[&str], app_default: &[&str], image: &[&str]) -> ChainSurface {
+        ChainSurface {
+            crates: set(crates),
+            app_default: set(app_default),
+            image_features: set(image),
+            proto: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn chain_enabled_now_but_opt_in_before_is_new() {
+        let at = surface(
+            &["bitcoin", "near"],
+            &["bitcoin", "near"],
+            &["bitcoin", "near"],
+        );
+        // bitcoin's crate existed, but it was not in the image's CHAIN_FEATURES.
+        let previous = surface(&["bitcoin", "near"], &["bitcoin", "near"], &["near"]);
+        let rows = rows(&at, &previous);
+        assert!(rows[0].new && rows[0].enabled(), "bitcoin newly enabled");
+        assert!(!rows[1].new, "near was already enabled");
+
+        // Only in app_default before is still not enabled.
+        let previous = surface(&["bitcoin", "near"], &["near"], &["bitcoin", "near"]);
+        assert!(super::rows(&at, &previous)[0].new);
+    }
+
+    #[test]
+    fn previous_tag_without_feature_lists_counts_its_crates_as_enabled() {
+        let at = surface(
+            &["bitcoin", "near"],
+            &["bitcoin", "near"],
+            &["bitcoin", "near"],
+        );
+        let previous = surface(&["near"], &[], &[]);
+        let rows = rows(&at, &previous);
+        assert!(rows[0].new);
+        assert!(!rows[1].new);
+    }
+
+    #[test]
+    fn release_surface_must_have_crates_and_enabled_chains() {
+        let ok = surface(&["near"], &["near"], &["near"]);
+        ok.check_release("v1").unwrap();
+
+        let err = ChainSurface::default().check_release("v1").unwrap_err();
+        assert!(err.to_string().contains(CHAIN_PARSERS_DIR), "{err}");
+
+        let err = surface(&["near"], &[], &["near"])
+            .check_release("v1")
+            .unwrap_err();
+        assert!(err.to_string().contains(APP_CARGO_TOML), "{err}");
+
+        let err = surface(&["near"], &["near"], &[])
+            .check_release("v1")
+            .unwrap_err();
+        assert!(err.to_string().contains(APP_CONTAINERFILE), "{err}");
+
+        let err = surface(&["near", "sui"], &["near"], &["sui"])
+            .check_release("v1")
+            .unwrap_err();
+        assert!(err.to_string().contains("no chain is in both"), "{err}");
     }
 
     #[test]
