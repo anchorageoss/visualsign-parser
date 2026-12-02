@@ -240,11 +240,7 @@ fn parse_squads_instruction(
 /// Name the instruction's accounts against the IDL, flattening account groups
 /// (composite `Accounts` structs) so members and the accounts after a group
 /// land on the right addresses.
-fn build_named_accounts(
-    data: &[u8],
-    idl: &Idl,
-    accounts: &[AccountMeta],
-) -> NamedIdlAccounts {
+fn build_named_accounts(data: &[u8], idl: &Idl, accounts: &[AccountMeta]) -> NamedIdlAccounts {
     let idl_instruction = idl.instructions.iter().find(|inst| {
         inst.discriminator
             .as_ref()
@@ -253,8 +249,10 @@ fn build_named_accounts(
 
     match idl_instruction {
         Some(instruction) => {
-            let account_strs: Vec<String> =
-                accounts.iter().map(|meta| meta.pubkey.to_string()).collect();
+            let account_strs: Vec<String> = accounts
+                .iter()
+                .map(|meta| meta.pubkey.to_string())
+                .collect();
             name_idl_accounts(instruction, &account_strs)
         }
         None => NamedIdlAccounts::default(),

@@ -128,9 +128,10 @@ fn build_named_accounts(
     instruction_accounts: &[String],
 ) -> NamedIdlAccounts {
     let Some(idl_instruction) = idl.instructions.iter().find(|inst| {
-        inst.discriminator
-            .as_ref()
-            .is_some_and(|disc| instruction_data.len() >= disc.len() && &instruction_data[..disc.len()] == disc.as_slice())
+        inst.discriminator.as_ref().is_some_and(|disc| {
+            instruction_data.len() >= disc.len()
+                && &instruction_data[..disc.len()] == disc.as_slice()
+        })
     }) else {
         return NamedIdlAccounts::default();
     };
@@ -281,9 +282,7 @@ mod tests {
             .find(|i| i.name == "logUserSwapBalancesStart")
             .unwrap();
         let disc = ix.discriminator.clone().unwrap();
-        let accounts: Vec<String> = (0..13)
-            .map(|i| format!("addr{i}"))
-            .collect();
+        let accounts: Vec<String> = (0..13).map(|i| format!("addr{i}")).collect();
 
         let named = build_named_accounts(idl, &disc, &accounts);
 

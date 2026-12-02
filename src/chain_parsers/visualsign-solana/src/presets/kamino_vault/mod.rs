@@ -127,9 +127,10 @@ fn build_named_accounts(
     instruction_accounts: &[String],
 ) -> NamedIdlAccounts {
     let Some(idl_instruction) = idl.instructions.iter().find(|inst| {
-        inst.discriminator
-            .as_ref()
-            .is_some_and(|disc| instruction_data.len() >= disc.len() && &instruction_data[..disc.len()] == disc.as_slice())
+        inst.discriminator.as_ref().is_some_and(|disc| {
+            instruction_data.len() >= disc.len()
+                && &instruction_data[..disc.len()] == disc.as_slice()
+        })
     }) else {
         return NamedIdlAccounts::default();
     };
