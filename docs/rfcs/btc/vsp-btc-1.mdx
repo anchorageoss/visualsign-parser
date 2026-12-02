@@ -47,12 +47,12 @@ payload JSON. Rows marked ◆ were added by metadata, and ▲ marks a warning.
   <Tab title="Today, no metadata">
     ![Signer screen today: bare addresses, a claimed input amount and an unknown fee](/images/rfcs/vsp-btc-1/screen-before.png)
 
-    Payload: [payload-before.json](https://github.com/anchorageoss/visualsign-parser/blob/main/docs/images/rfcs/vsp-btc-1/payload-before.json)
+    Payload: [payload-before.json](/images/rfcs/vsp-btc-1/payload-before.json)
   </Tab>
   <Tab title="With wallet metadata">
     ![Signer screen with metadata: a summary, verified change, attributed labels and a verified fee](/images/rfcs/vsp-btc-1/screen-after.png)
 
-    Payload: [payload-after.json](https://github.com/anchorageoss/visualsign-parser/blob/main/docs/images/rfcs/vsp-btc-1/payload-after.json)
+    Payload: [payload-after.json](/images/rfcs/vsp-btc-1/payload-after.json)
   </Tab>
 </Tabs>
 
@@ -119,11 +119,11 @@ so it is counted as sending and flagged.
 
 <img src="/images/rfcs/vsp-btc-1/screen-fake-change.png" alt="Signer screen for fake change: a warning, and the output counted as sending" width="560" />
 
-[payload-fake-change.json](https://github.com/anchorageoss/visualsign-parser/blob/main/docs/images/rfcs/vsp-btc-1/payload-fake-change.json)
+[payload-fake-change.json](/images/rfcs/vsp-btc-1/payload-fake-change.json)
 
 <Note>
 These screens are prototype output and use its interim wording. This RFC
-changes four things:
+changes five things:
 
 - The Sending and Returning totals become `amount_v2` (they are `text_v2`
   today).
@@ -131,6 +131,8 @@ changes four things:
 - Labels move after the address, out of the subtitle.
 - "wallet metadata" is replaced with the signer's name and the account
   fingerprint ([Display](#display)).
+- An own output at an unusual path is counted as sending, not as change (the
+  prototype keeps it as change with a warning) ([Verification](#verification)).
 </Note>
 
 ## Prior art
@@ -180,9 +182,10 @@ sequenceDiagram
    `bitcoin-wallet-metadata` tag, scoped to the network, `wallet_id` and
    unsigned txid.
 2. It sends the PSBT with the metadata in `ChainMetadata.bitcoin_like`.
-3. The signing service relays the parse request to the enclave.
-4. The enclave verifies the signature against the wallet-scoped, named
-   allowlist.
+3. The signing service relays the parse request to the enclave, setting
+   `ParseRequest.wallet_id` to the wallet it routes the signing request to.
+4. The enclave checks that the metadata's `wallet_id` is that wallet, then
+   verifies the signature against the wallet-scoped, named allowlist.
 5. It validates the metadata, merges previous transactions, re-derives scripts
    and classifies every input and output.
 6. The approver sees a `SignablePayload` whose metadata rows name the signer,
@@ -211,11 +214,13 @@ message BitcoinLikeMetadata {
   repeated BitcoinLikePrevout prevouts = 4;
   repeated BitcoinLikeLabel labels = 5;
   optional SignatureMetadata signature = 6;
+  optional uint32 snapshot_height = 7;      // wallet's chain tip when exported
+  optional uint64 exported_at = 8;          // Unix seconds, when exported
 }
 
 // Every value carries the enum's name: proto3 enum values are package-scoped.
 enum BitcoinLikeNetwork {
-  BITCOIN_LIKE_NETWORK_UNSPECIFIED = 0;     // bitcoin mainnet
+  BITCOIN_LIKE_NETWORK_UNSPECIFIED = 0;     // rejected: never means mainnet
   // bitcoinlike:bitcoin
   BITCOIN_LIKE_NETWORK_BITCOIN_MAINNET = 1;
   BITCOIN_LIKE_NETWORK_BITCOIN_TESTNET4 = 2;
@@ -233,10 +238,17 @@ message BitcoinLikeAccount {
   string master_fingerprint = 2;            // 8 hex chars
   string origin_path = 3;                   // e.g. "m/84'/0'/0'"
   string xpub = 4;
-  BitcoinLikeScriptType script_type = 5;    // P2PKH, P2SH_P2WPKH, P2WPKH, P2TR
+  BitcoinLikeScriptType script_type = 5;
   optional uint32 highest_index = 6;        // highest issued address index
 }
 
+enum BitcoinLikeScriptType {
+  BITCOIN_LIKE_SCRIPT_TYPE_UNSPECIFIED = 0; // rejected
+  BITCOIN_LIKE_SCRIPT_TYPE_P2PKH = 1;       // BIP-44
+  BITCOIN_LIKE_SCRIPT_TYPE_P2SH_P2WPKH = 2; // BIP-49
+  BITCOIN_LIKE_SCRIPT_TYPE_P2WPKH = 3;      // BIP-84
+  BITCOIN_LIKE_SCRIPT_TYPE_P2TR = 4;        // BIP-86, key path only
+}
 message BitcoinLikePrevout {
   string txid = 1;
   string tx_hex = 2;                        // hex, as Solana's simulated_transaction_result
@@ -249,8 +261,22 @@ message BitcoinLikeLabel {
   }
   string text = 3;
 }
+
+message ParseRequest {
+  // ...existing fields 1 to 5...
+  string wallet_id = 6;   // set by the signing service from its own routing
+}
 ```
 
+- **`network` is required.** `BITCOIN_LIKE_NETWORK_UNSPECIFIED`, or a value this
+  build doesn't know, rejects the request whenever `bitcoin_like` is present.
+  Mainnet has one encoding, `BITCOIN_LIKE_NETWORK_BITCOIN_MAINNET`, so a backend
+  that forgets to set `network` fails instead of being rendered as Bitcoin.
+  Only a request with no `bitcoin_like` metadata at all is parsed as Bitcoin
+  mainnet, as today.
+- `script_type` is required the same way: `UNSPECIFIED` is rejected.
+- `ParseRequest.wallet_id` names the wallet the signing request is for, from
+  outside the metadata ([Binding the wallet ID](#binding-the-wallet-id)).
 - `metadata_digest` already covers `ChainMetadata`, so the metadata used for a
   parse is bound into the enclave-signed response with no further plumbing.
 - A test pins the Borsh discriminant bytes of `ethereum`, `solana` and `near`
@@ -282,10 +308,11 @@ PSBT with `bc1p…` addresses and BTC amounts, or reject it as over Bitcoin's
 ```mermaid
 flowchart LR
     M["ChainMetadata.bitcoin_like.network"] --> T{"TryFrom: Selected"}
-    T -->|"BITCOIN_* or absent"| B["render with family::Bitcoin"]
+    T -->|"no bitcoin_like metadata"| N["render with family::Bitcoin, mainnet (as today)"]
+    T -->|"BITCOIN_*"| B["render with family::Bitcoin"]
     T -->|"PEARL_*, feature on"| P["render with family::Pearl"]
     T -->|"PEARL_*, feature off"| X["error: Pearl support is not compiled into this build"]
-    T -->|"unknown value"| U["error: unknown network"]
+    T -->|"UNSPECIFIED or unknown value"| U["error: network missing or unknown"]
 ```
 
 ```rust
@@ -338,7 +365,7 @@ changes meaning. A divergence that needs its own transaction parser is a new
 | Legacy and segwit v0 scripts | rendered | refused (not standard) |
 | Base58 addresses | rendered | refused (none exist) |
 | P2MR (witness v2) and `OP_CHECKXMSSSIG` | not applicable | refused until modeled |
-| Ownership re-derivation | BIP-44/49/84/86, coin type 0 | BIP-86 only, coin type 808276 (1 on testnets) |
+| Ownership re-derivation | BIP-44/49/84/86; coin type 0 on mainnet, 1 on testnet4, signet and regtest | BIP-86 only; coin type 808276 on mainnet, 1 on testnet2 and regnet |
 | Multisig | `wsh(sortedmulti)`, `tr` `multi_a` | `tr` `multi_a` only |
 | Signature binds the network | no | no |
 
@@ -369,9 +396,19 @@ tracking issue. Cargo unifies features within one build, so:
 <Warning>
 A PSBT carries nothing that names its network, and a Pearl Taproot script is a
 valid Bitcoin script. A Pearl PSBT sent with no metadata renders as Bitcoin
-mainnet. The defences are the network shown on every payload, the network
-inside the signed metadata scope, and the integration always sending `network`
-for anything other than Bitcoin.
+mainnet. The defences are:
+
+- **A network row on every payload.** Every `CHAIN_BITCOIN` payload already
+  carries an `Address Encoding` row, with or without metadata. With no
+  metadata it reads `Bitcoin Mainnet (transaction network unknown)`, so an
+  approver expecting Pearl sees that the network was assumed. With metadata the
+  Summary adds `Network`, from the signed value. The no-metadata row is today's,
+  so the no-metadata payload stays byte-identical ([Display](#display)).
+- **The network inside the signed metadata scope**, so a Bitcoin signature
+  can't be presented for Pearl.
+- **The integration always sending metadata, with `network`, for anything other
+  than Bitcoin.** Metadata without a `network` is rejected, never read as
+  mainnet.
 </Warning>
 
 ## Attestation
@@ -430,7 +467,8 @@ sequenceDiagram
    name, the previous transactions it spends, and the labels for its outpoints
    and outputs.
 3. It signs that subset with its enclave-held key, scoped to the network,
-   `wallet_id` and unsigned txid, with its snapshot height.
+   `wallet_id` and unsigned txid, with its `snapshot_height` and
+   `exported_at`.
 4. The backend forwards the PSBT and signed metadata, as with any other anchor.
 5. The parser recognizes the wallet enclave's key and checks every claim
    against the PSBT. It still never trusts the metadata's conclusions.
@@ -450,14 +488,43 @@ compromised backend can only ask questions about registered accounts.
 - **Registration is the new attack surface.** Whoever can import descriptors
   into the wallet enclave decides what "yours" means, so registration needs
   approvals at least as strong as those on the transactions it affects.
-- **Freshness.** The signed metadata carries the snapshot height, and the
-  parser shows it.
+- **Freshness.** The signed metadata carries `snapshot_height` and
+  `exported_at`, and the parser shows them ([Display](#display)).
 
 **Keys per wallet.** Allowlist entries are scoped as `(chain_tag, wallet_id,
 pubkey)`, length-prefixed as NEAR's `scoped_signer_key(domain, pubkey)`. One key
 can serve many wallets, or each wallet can have its own; that is configuration,
-not code. A key enrolled for wallet A can't vouch for wallet B, but it can vouch
-for any account in wallet A, so high-value wallets should have their own keys.
+not code. Once `wallet_id` is bound to the request (below), a key enrolled for
+wallet A can't vouch for wallet B's spends. It can still vouch for any account
+in wallet A, so high-value wallets should have their own keys.
+
+### Binding the wallet ID
+
+The `wallet_id` inside the metadata is whatever its signer wrote, so on its own
+it says nothing about which wallet is spending. A key enrolled for wallet A
+could sign metadata that claims wallet A, lists wallet B's xpubs as accounts,
+and goes with a PSBT that spends wallet B's coins. The allowlist lookup would
+succeed, because the claim and the key agree. Something outside the metadata
+has to name the wallet:
+
+- **Request routing.** The signing service routes each signing request to one
+  wallet's keys, so it knows which wallet is spending. It sets
+  `ParseRequest.wallet_id` from that routing, never by copying a value from the
+  metadata. The value is as trustworthy as the signing service's routing, and
+  reaches the enclave under the parse-request stamp.
+- **The enclave check.** The enclave rejects metadata whose `wallet_id` differs
+  from `ParseRequest.wallet_id`, and looks up the allowlist with the routed
+  value. Because the two must be equal, `metadata_digest` binds the routed
+  wallet into the signed response too.
+- **Approver context.** The `Ownership Source` row names the wallet, so an
+  approver acting on wallet B who sees `Wallet A` can refuse. This is a
+  backstop, not the binding.
+
+Under `RequireAllowlistedSigner`, a request with `bitcoin_like` metadata and an
+empty `ParseRequest.wallet_id` is rejected. Under `AcceptUnsigned` (dev and CLI)
+the field may be empty. The wallet is then only the signer's claim, and the row
+says so: `Wallet treasury-1 (claimed by the metadata, not bound to the
+request)`.
 
 **Named entries.** `SignerAllowlist` gains an optional display name per key,
 from deploy-time configuration only, never from the request. The change is
@@ -481,9 +548,15 @@ silently.
 **1. Validate.** The checks:
 
 - the signature verifies under the policy;
-- the network matches the family;
-- each account's xpub depth and child number agree with its `origin_path`, and
-  its coin type matches the family;
+- `wallet_id` equals `ParseRequest.wallet_id`
+  ([Binding the wallet ID](#binding-the-wallet-id));
+- `network` is set, known, and compiled into this build: `UNSPECIFIED` is
+  rejected, never read as mainnet;
+- each account's `script_type` is set, and its xpub depth and child number
+  agree with its `origin_path`;
+- each account's coin type matches the network: 0 for Bitcoin mainnet, 1 for
+  testnet4, signet and regtest, 808276 for Pearl mainnet, 1 for Pearl testnet2
+  and regnet;
 - each prevout's `tx_hex` hashes to its `txid`, and that txid is spent by this
   transaction;
 - each label targets an outpoint this transaction spends or an output it has,
@@ -505,9 +578,9 @@ flowchart TD
     P -->|no| C["ClaimedOwnUnverified (sending + diagnostic)"]
     P -->|yes| R{"Script re-derives?"}
     R -->|no| C
-    R -->|yes| O["OwnVerified (returning)"]
-    O --> W{"Unusual branch or index?"}
-    W -->|yes| WD["plus path-shape diagnostic"]
+    R -->|yes| W{"Output on an unusual branch or index?"}
+    W -->|no| O["OwnVerified (returning)"]
+    W -->|yes| U["OwnUnusualPath (sending + diagnostic)"]
 ```
 
 - **Names our fingerprint:** a `bip32_derivation` or `tap_key_origins` entry
@@ -516,8 +589,22 @@ flowchart TD
   steps (branch and index).
 - **Script re-derives:** the script built from the xpub at that path equals the
   actual `scriptPubKey` (for an input, the prevout script).
-- **Unusual branch or index:** a branch other than 0 or 1, or an index above
-  `highest_index`.
+- **Unusual branch or index** (outputs only): any of
+  - a branch other than 0 or 1;
+  - an index above 1,000,000, always (Trezor's bound);
+  - an index above `highest_index`, when the account supplies it;
+  - without `highest_index`, an index more than 200 past the highest index
+    among this transaction's own verified inputs on the same account and
+    branch, when there are any (Coldcard's bound).
+
+  The default bounds hold without `highest_index`, so ransom change (our key,
+  an index nobody will scan) is caught either way.
+
+An output on an unusual path re-derives from our account but isn't treated as
+change. Like Trezor's rule, it is `OwnUnusualPath`: counted as sending, left out
+of `Returning to your accounts`, and flagged with a `diagnostic`. An own input
+on an unusual path is still `OwnVerified`, since spending it can't strand funds,
+and gets the same diagnostic.
 
 An output that is ours but has no derivation data is External. That
 undercounts the wallet but never overstates it.
@@ -533,14 +620,21 @@ Anchorage wallet renders
 
 **Summary** (first field):
 
-- `Sending` (`amount_v2`): every output not `OwnVerified`, with "includes N
-  falsely claiming to be yours" when any are claimed.
-- `Returning to your accounts` (`amount_v2`).
+- `Sending` (`amount_v2`): every output not `OwnVerified`. It adds "includes N
+  falsely claiming to be yours" when any are `ClaimedOwnUnverified`, and
+  "includes N to your accounts at unusual paths" when any are
+  `OwnUnusualPath`.
+- `Returning to your accounts` (`amount_v2`): `OwnVerified` outputs only. An
+  `OwnUnusualPath` output is never in this total.
 - `Fee`, as today.
 - `Network` (`text_v2`), from the family: `Pearl mainnet (from signed wallet
-  metadata)`.
+  metadata)`. The existing `Address Encoding` row stays as well.
 - `Ownership Source` (`text_v2`): `Wallet treasury-1 - account list signed by
   Anchorage BTC ops (03a1…9f), checked against the transaction`.
+- `Wallet Snapshot` (`text_v2`), when `snapshot_height` or `exported_at` is
+  present: `Wallet snapshot at block 870123, exported 2026-12-01 14:00 UTC -
+  signed by Anchorage BTC ops`. Both values are the signer's claim; the parser
+  has no clock or chain tip to check them against.
 
 **Per input and output**, before the existing fields:
 
@@ -549,7 +643,8 @@ Anchorage wallet renders
 | Change, verified | `Change - Savings [73c5da0a] m/84'/0'/0'/1/7 - verified` |
 | Own input, verified | `From your account - Savings [73c5da0a] m/84'/0'/0'/0/3 - verified` |
 | Claimed but contradicted | `diagnostic`: `Claims to be your change but does not derive from account Savings; counted as sending` |
-| Unusual path | `diagnostic`: `Unusual derivation path for account Savings: <why>` |
+| Unusual path, output | `diagnostic`: `Derives from account Savings at an unusual path (<why>); not treated as change, counted as sending` |
+| Unusual path, input | `diagnostic`: `Unusual derivation path for account Savings: <why>` |
 | External | `External - not an account in this wallet's metadata` |
 | Label | `Label: Deposit #1234 (from wallet metadata)`, after the address |
 
@@ -573,7 +668,10 @@ pub struct BitcoinLikeOwnershipV1 {
     pub family: String,                 // "bitcoinlike:bitcoin"
     pub network: i32,                   // BitcoinLikeNetwork value
     pub wallet_id: String,
+    pub wallet_id_bound: bool,          // equals ParseRequest.wallet_id
     pub signer: Option<[u8; 33]>,
+    pub snapshot_height: Option<u32>,
+    pub exported_at: Option<u64>,
     pub inputs: Vec<Ownership>,
     pub outputs: Vec<Ownership>,
     pub sending_base_units: u64,
@@ -582,6 +680,7 @@ pub struct BitcoinLikeOwnershipV1 {
 
 pub enum Ownership {
     OwnVerified { account: u32, branch: u32, index: u32 },
+    OwnUnusualPath { account: u32, branch: u32, index: u32, reason: String }, // outputs only; sending
     ClaimedOwnUnverified { reason: String },
     External,
 }
@@ -598,13 +697,14 @@ change addresses or a consensus rule requiring an independent approver.
 | Threat | Signature | Parser check | Display |
 |---|---|---|---|
 | Client edits or injects metadata | stops it | re-derive; re-hash prevouts | every row names the signer |
-| Signer key compromised | no | stops fake change against honest accounts, not a substituted account | fingerprints on screen; per-wallet keys limit reach; independent approver |
-| Backend compromised, wallet-enclave anchor | n/a | the enclave answers only from registered accounts | registration approvals; snapshot height on screen |
+| Signer key compromised | no | stops fake change against honest accounts, not a substituted account | fingerprints on screen; per-wallet keys limit reach once `wallet_id` is bound; independent approver |
+| Key for wallet A vouches for a spend from wallet B | `wallet_id` in scope | metadata `wallet_id` must equal the routed `ParseRequest.wallet_id` | wallet name on screen |
+| Backend compromised, wallet-enclave anchor | n/a | the enclave answers only from registered accounts | registration approvals; snapshot height and export time on screen |
 | Fake change (our fingerprint, foreign script) | n/a | `ClaimedOwnUnverified`, counted as sending | `diagnostic` |
-| Ransom change (our key, odd path) | n/a | branch and `highest_index` bounds | `diagnostic` |
+| Ransom change (our key, odd path) | n/a | branch ≤ 1; index ≤ 1,000,000, and ≤ `highest_index` (or, without it, ≤ 200 past the inputs); otherwise `OwnUnusualPath`, counted as sending | `diagnostic` |
 | Input amount lie (CVE-2020-14199) | no | prevout must hash to txid and agree with `witness_utxo` | amount shown as claimed otherwise |
 | Metadata replayed onto another transaction | txid in scope | every target must exist in the transaction | `metadata_digest` in the signed response |
-| Fork PSBT rendered as Bitcoin, or the reverse | network in scope | family script policy refuses what the fork doesn't allow | network on every payload |
+| Fork PSBT rendered as Bitcoin, or the reverse | network in scope | `UNSPECIFIED` rejected; family script policy refuses what the fork doesn't allow | `Address Encoding` row on every payload, `Network` with metadata |
 | Multisig cosigner swap | no | out of scope until the multisig follow-up | single-sig only |
 | Label spoofing or bidi tricks | limits who writes labels | ASCII, length cap, target must exist | label after the address, attributed |
 
@@ -641,6 +741,8 @@ relevant to this transaction:
 | `accounts` (and `highest_index`) | `listdescriptors` (public descriptors, ranges, next index) |
 | `prevouts` | `gettransaction` or `getrawtransaction` for each spent outpoint |
 | `labels` | a BIP-329 export, filtered to this transaction's outpoints and outputs |
+| `snapshot_height` | `getwalletinfo` (`lastprocessedblock.height`) |
+| `exported_at` | the exporter's clock when it builds the snapshot |
 
 Three additions follow from the wallet-file idea:
 
@@ -649,9 +751,9 @@ Three additions follow from the wallet-file idea:
   parser that is the same as trusting an allowlisted key, but the key's trust
   comes from measured code and a one-time registration rather than from the
   backend ([Trust anchors](#trust-anchors)).
-- **Snapshot freshness on screen.** An optional `snapshot_height` and
-  `exported_at`, signed with the rest, shown as `Wallet snapshot at block
-  870123`.
+- **Snapshot freshness on screen.** The optional `snapshot_height` and
+  `exported_at` fields, signed with the rest, shown as `Wallet snapshot at block
+  870123` ([Display](#display)).
 - **Pinned account sets.** For wallets whose accounts never change (cold
   treasuries), a hash of the account set can be pinned in deploy-time config.
   That anchors ownership without trusting any signing key.
@@ -695,15 +797,18 @@ descriptors and has networking turned off.
 <Note>
 This walkthrough runs the prototype on regtest
 (`scripts/bitcoin-airgap-walkthrough.sh`, Bitcoin Core 31.1). It isn't merged,
-and the command and flag names may change.
+and the command and flag names may change. Every command below passes
+`-regtest`, so the node listens for RPC on port 18443 and writes its cookie to
+`~/.bitcoin/regtest/.cookie`. On mainnet, drop `-regtest`, and use port 8332,
+`~/.bitcoin/.cookie` and `--network bitcoin`.
 </Note>
 
 **1. Set up the offline node once.** On the offline machine, start Bitcoin
 Core with networking off and create a blank watch-only wallet:
 
 ```bash
-bitcoind -listen=0 -networkactive=0 -daemonwait
-bitcoin-cli -named createwallet wallet_name=airgap \
+bitcoind -regtest -listen=0 -networkactive=0 -daemonwait
+bitcoin-cli -regtest -named createwallet wallet_name=airgap \
   disable_private_keys=true blank=true
 ```
 
@@ -711,8 +816,8 @@ Export your wallet's **public** descriptors on the machine that holds them and
 carry the file across, then import them:
 
 ```bash
-bitcoin-cli -rpcwallet=alice listdescriptors false > descriptors.json   # online machine
-bitcoin-cli -rpcwallet=airgap importdescriptors "$(jq -c '[.descriptors[]
+bitcoin-cli -regtest -rpcwallet=alice listdescriptors false > descriptors.json   # online machine
+bitcoin-cli -regtest -rpcwallet=airgap importdescriptors "$(jq -c '[.descriptors[]
   | {desc, timestamp: "now", active, internal, range, next_index: (.next_index // .next // 0)}
   | with_entries(select(.value != null))]' descriptors.json)"
 ```
