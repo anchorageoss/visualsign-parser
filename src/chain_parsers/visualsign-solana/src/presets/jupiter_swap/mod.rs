@@ -136,7 +136,9 @@ fn parse_jupiter_instruction_with_idl(
 
     // The v1 route variants put their mints at different positions (and
     // `route` carries no source mint at all), so look them up by IDL name.
-    let mint = |account_name: &str| idl_named_account(&idl, &parsed.instruction_name, accounts, account_name);
+    let mint = |account_name: &str| {
+        idl_named_account(&idl, &parsed.instruction_name, accounts, account_name)
+    };
 
     // Extract instruction type and arguments
     match parsed.instruction_name.as_str() {
@@ -152,7 +154,8 @@ fn parse_jupiter_instruction_with_idl(
             )?)?;
 
             let in_token = Some(token_or_unknown(mint("source_mint"), in_amount));
-            let out_token = mint("destination_mint").map(|addr| get_token_info(addr, quoted_out_amount));
+            let out_token =
+                mint("destination_mint").map(|addr| get_token_info(addr, quoted_out_amount));
 
             Ok(JupiterSwapInstruction::Route {
                 in_token,
@@ -194,7 +197,8 @@ fn parse_jupiter_instruction_with_idl(
             )?)?;
 
             let in_token = Some(token_or_unknown(mint("source_mint"), in_amount));
-            let out_token = mint("destination_mint").map(|addr| get_token_info(addr, quoted_out_amount));
+            let out_token =
+                mint("destination_mint").map(|addr| get_token_info(addr, quoted_out_amount));
 
             Ok(JupiterSwapInstruction::SharedAccountsRoute {
                 in_token,
@@ -224,7 +228,10 @@ fn idl_named_account<'a>(
     accounts: &'a [String],
     account_name: &str,
 ) -> Option<&'a String> {
-    let instruction = idl.instructions.iter().find(|inst| inst.name == instruction_name)?;
+    let instruction = idl
+        .instructions
+        .iter()
+        .find(|inst| inst.name == instruction_name)?;
     let position = instruction
         .accounts
         .iter()
@@ -746,7 +753,6 @@ mod tests {
         full[8..].to_vec()
     }
 
-    /// Accounts from sample_route.json fixture (need at least indices 0 and 5)
     const USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
 
@@ -770,6 +776,7 @@ mod tests {
             .collect()
     }
 
+    /// Accounts from sample_route.json fixture (need at least indices 0 and 5)
     fn fixture_accounts() -> Vec<String> {
         vec![
             "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".to_string(),
