@@ -1,3 +1,4 @@
+# check=skip=FromPlatformFlagConstDisallowed
 # Anchor CLI image: the pinned release binary, not a source build.
 #
 # The version, its sha256 and the upstream repo are mirrored in
@@ -9,7 +10,14 @@
 # `anchor idl fetch <program> --provider.cluster mainnet` needs only the
 # anchor binary and CA certificates; the Solana CLI is not required. This holds
 # for the 0.32 line only: from 1.0 it shells out to npx (see anchor.env).
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+#
+# Upstream ships only an x86_64 Linux binary, while the base digest below is a
+# multi-arch index; pinning the platform keeps arm64 hosts (Apple silicon) from
+# resolving an arm64 base that cannot run it. They build and run it under
+# emulation: `docker build --platform linux/amd64 ...`,
+# `docker run --platform linux/amd64 ...`.
+# The constant platform is deliberate, hence the check=skip directive on line 1.
+FROM --platform=linux/amd64 debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \

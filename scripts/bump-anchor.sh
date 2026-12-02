@@ -9,13 +9,19 @@
 # Usage:
 #   scripts/bump-anchor.sh
 #     Move both pins to the newest Anchor release in ANCHOR_SERIES (e.g. 0.32)
-#     that is at least 7 days old and ships an x86_64-unknown-linux-gnu asset whose sha256 the GitHub API
-#     records as the asset digest. The asset is downloaded and its hash is
-#     checked against that digest before anything is rewritten. Prints
-#     "unchanged" or "bumped A -> B".
+#     whose release and x86_64-unknown-linux-gnu asset are both at least 7 days
+#     old, and whose asset sha256 the GitHub API records as the asset digest.
+#     The asset is downloaded and its hash is checked against that digest
+#     before anything is rewritten. Prints "unchanged" or "bumped A -> B".
+#     Fails, rewriting nothing, if the pinned release's asset digest no longer
+#     matches the pinned sha256 (the asset was replaced upstream) or if the
+#     eligible release is older than the pinned one.
 #   scripts/bump-anchor.sh --check
 #     Fail if anchor.env and the Containerfile ARG defaults disagree.
 set -euo pipefail
+# Let `set -e` reach into command substitutions, so a failure inside
+# candidates() (gh, env_value) stops the script instead of yielding "".
+shopt -s inherit_errexit
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 env_file="$repo_root/.github/anchor.env"
@@ -60,52 +66,74 @@ check() {
 }
 
 # Releases in ANCHOR_SERIES, highest version first, that are not drafts or
-# prereleases, are at least 7 days old,
-# and whose x86_64-unknown-linux-gnu asset carries a sha256 digest, as
-# "version<TAB>sha256" (newest first).
+# prereleases, were published at least 7 days ago, and whose
+# x86_64-unknown-linux-gnu asset carries a sha256 digest and was itself
+# created and last updated at least 7 days ago, as "version<TAB>sha256".
+# The asset dates matter on their own: an asset re-uploaded to an old release
+# keeps the release's published_at.
 candidates() {
   local repo series cutoff
   repo="$(env_value ANCHOR_REPO)"
   series="$(env_value ANCHOR_SERIES)"
   cutoff="$(date -u -d "$min_age_days days ago" +%s)"
+  # pipefail makes a gh failure (auth, network, API) the function's status.
   gh api --paginate "repos/$repo/releases?per_page=100" |
     jq -sr --argjson cutoff "$cutoff" --arg suffix "$asset_suffix" --arg series "$series" '
+      def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
       add
       | map(select(.tag_name | startswith("v" + $series + ".")))
       | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber? // 0))
       | reverse | .[]
       | select((.draft // false) | not)
       | select(.prerelease | not)
-      | select((.published_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $cutoff)
+      | select((.published_at | epoch) <= $cutoff)
       | (.tag_name | ltrimstr("v")) as $version
       | ([.assets[]?
           | select(.name == "anchor-" + $version + "-" + $suffix)]
          | first) as $asset
       | select($asset != null)
       | select($asset.digest != null and ($asset.digest | startswith("sha256:")))
+      | select(($asset.created_at | epoch) <= $cutoff)
+      | select(($asset.updated_at | epoch) <= $cutoff)
       | [$version, ($asset.digest | ltrimstr("sha256:"))]
       | @tsv
     '
 }
 
 bump() {
-  local repo cur_version cur_sha version digest sha tmp
+  local repo cur_version cur_sha out version digest sha tmp
   repo="$(env_value ANCHOR_REPO)"
   cur_version="$(env_value ANCHOR_VERSION)"
   cur_sha="$(env_value ANCHOR_SHA256)"
 
+  # Capture first: a failure inside a `< <(...)` process substitution is
+  # invisible to `set -e`, and would read as "no eligible release".
+  out="$(candidates)"
   version=""
+  digest=""
   # Newest first, so the first eligible line is the release to pin.
-  while IFS=$'\t' read -r version digest; do
-    break
-  done < <(candidates)
+  if [[ -n "$out" ]]; then
+    IFS=$'\t' read -r version digest <<<"${out%%$'\n'*}"
+  fi
   if [[ -z "$version" ]]; then
-    echo "bump-anchor: no non-prerelease Anchor $(env_value ANCHOR_SERIES).x release at least $min_age_days days old with an $asset_suffix asset digest" >&2
+    echo "bump-anchor: no non-prerelease Anchor $(env_value ANCHOR_SERIES).x release whose release and $asset_suffix asset are at least $min_age_days days old and carry an asset digest" >&2
     exit 1
   fi
-  if [[ "$version" == "$cur_version" && "$digest" == "$cur_sha" ]]; then
-    echo "unchanged"
-    return 0
+  if [[ "$version" == "$cur_version" ]]; then
+    if [[ "$digest" == "$cur_sha" ]]; then
+      echo "unchanged"
+      return 0
+    fi
+    # Same release, different bytes: the asset was replaced upstream. Never
+    # re-pin that silently; a human has to find out why.
+    echo "bump-anchor: the $asset_suffix asset of the pinned anchor $cur_version changed upstream: pinned sha256 $cur_sha, GitHub API digest now $digest. Refusing to re-pin; investigate the release before changing ANCHOR_SHA256 by hand." >&2
+    exit 1
+  fi
+  # The pinned release can drop out of the candidates (its asset re-uploaded
+  # inside the cooldown); never fall back to an older one.
+  if [[ "$(printf '%s\n%s\n' "$cur_version" "$version" | sort -V | tail -n1)" != "$version" ]]; then
+    echo "bump-anchor: newest eligible anchor release $version is older than the pinned $cur_version (was the pinned release's asset re-uploaded?). Refusing to downgrade." >&2
+    exit 1
   fi
 
   # Download the exact URL the Containerfile will fetch and check it against

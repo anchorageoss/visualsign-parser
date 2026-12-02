@@ -10,7 +10,8 @@ name: Anchor Bump
 #
 # Opening the PR needs "Allow GitHub Actions to create and approve pull
 # requests" in the repo settings. A PR created with GITHUB_TOKEN does not start
-# other workflows, so run the usual CI on it by hand.
+# other workflows, so run the usual CI (and anchor-cli-image.yml, via
+# workflow_dispatch on bot/anchor-bump) on it by hand.
 
 on:
   schedule:
@@ -46,12 +47,12 @@ jobs:
             grep -E '^ANCHOR_SHA256=' .github/anchor.env | cut -d= -f2- | sed 's/^/sha256=/'
           } >> "$GITHUB_OUTPUT"
       - name: Build the image
-        run: docker build -f images/anchor-cli/Containerfile -t anchor-cli images/anchor-cli
+        run: docker build --platform linux/amd64 -f images/anchor-cli/Containerfile -t anchor-cli images/anchor-cli
       - name: "Smoke: anchor --version"
-        run: docker run --rm anchor-cli --version
+        run: docker run --rm --platform linux/amd64 anchor-cli --version
       - name: "Smoke: fetch the Jupiter IDL from mainnet"
         run: |
-          docker run --rm anchor-cli idl fetch JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 \
+          docker run --rm --platform linux/amd64 anchor-cli idl fetch JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 \
             --provider.cluster mainnet > jup.json
           test -s jup.json
           jq -e 'type == "object"' jup.json > /dev/null
