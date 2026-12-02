@@ -428,14 +428,10 @@ impl TvcOps for RealTvc<'_> {
         operator_id: &str,
         seed: Option<&Path>,
     ) -> Result<()> {
-        let mut seed_args: Vec<OsString> = Vec::new();
-        if let Some(p) = seed {
-            seed_args.push("--operator-seed".into());
-            seed_args.push(p.into());
-        }
+        let operator_args = approve_operator_args(operator_id, seed);
         // --manifest (not --deploy-id): tvc would otherwise fetch the manifest
         // again itself and sign whatever that second read returned.
-        cmd!(self.sh, "tvc deploy approve --manifest {manifest_path} --manifest-id {manifest_id} --operator-id {operator_id} {seed_args...} --dangerous-skip-interactive")
+        cmd!(self.sh, "tvc deploy approve --manifest {manifest_path} --manifest-id {manifest_id} {operator_args...} --dangerous-skip-interactive")
             .run()
             .context("tvc deploy approve")
     }
@@ -667,7 +663,7 @@ fn check_deployment(
             exp.debug_mode
         );
     }
-    if rec.image_url != exp.image_url {
+    if !same_pinned_image(&rec.image_url, exp.image_url) {
         bail!(
             "deployment {deploy_id} was created from image {:?}, not the gated {:?}; refusing to approve",
             rec.image_url,
@@ -692,6 +688,26 @@ fn check_deployment(
     Ok(())
 }
 
+/// Whether Turnkey's stored image is the gated one. Turnkey stores a
+/// `repo:tag@sha256:...` reference as `repo@sha256:...`; the digest, not the
+/// tag, is what pins the image.
+fn same_pinned_image(stored: &str, gated: &str) -> bool {
+    stored == gated || (stored.contains('@') && drop_tag(gated) == stored)
+}
+
+/// `repo:tag@digest` -> `repo@digest`. A registry port (`host:5000/repo`) is
+/// kept, since only a colon after the last `/` starts a tag.
+fn drop_tag(image: &str) -> String {
+    let Some((name, digest)) = image.split_once('@') else {
+        return image.to_string();
+    };
+    let last = name.rfind('/').map_or(0, |i| i + 1);
+    let repo = name[last..]
+        .find(':')
+        .map_or(name, |colon| &name[..last + colon]);
+    format!("{repo}@{digest}")
+}
+
 /// Describe the parser_app ABI trust posture carried in a manifest's pivot
 /// args, so the approver sees which posture they are signing.
 fn abi_trust_posture(pivot_args: &[&str]) -> String {
@@ -706,6 +722,16 @@ fn abi_trust_posture(pivot_args: &[&str]) -> String {
         (false, false) => format!("signed only, by {}", signers.join(", ")),
         (false, true) => "none set (parser_app will refuse to start)".to_string(),
         (true, false) => "BOTH postures set (parser_app will refuse to start)".to_string(),
+    }
+}
+
+/// The operator selector for `tvc deploy approve`. tvc >= 0.20 rejects
+/// `--operator-id` combined with a seed; it matches a seed to its operator by
+/// public key instead.
+fn approve_operator_args(operator_id: &str, seed: Option<&Path>) -> Vec<OsString> {
+    match seed {
+        Some(p) => vec!["--operator-seed-path".into(), p.into()],
+        None => vec!["--operator-id".into(), operator_id.into()],
     }
 }
 
@@ -2067,5 +2093,35 @@ Deployment: deploy-123
             .map(|_| ())
             .expect_err("--pivot-path is required");
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn same_pinned_image_accepts_only_a_dropped_tag() {
+        let gated = "ghcr.io/o/app:v1@sha256:aa";
+        assert!(same_pinned_image(gated, gated));
+        assert!(same_pinned_image("ghcr.io/o/app@sha256:aa", gated));
+        assert!(!same_pinned_image("ghcr.io/o/app@sha256:bb", gated));
+        assert!(!same_pinned_image("ghcr.io/o/other@sha256:aa", gated));
+        assert!(!same_pinned_image("ghcr.io/o/app:v1", gated));
+        assert!(same_pinned_image(
+            "reg:5000/o/app@sha256:aa",
+            "reg:5000/o/app:v1@sha256:aa"
+        ));
+        assert!(!same_pinned_image(
+            "reg/o/app@sha256:aa",
+            "reg:5000/o/app:v1@sha256:aa"
+        ));
+    }
+
+    #[test]
+    fn approve_operator_args_never_combine_id_and_seed() {
+        assert_eq!(
+            approve_operator_args("op-1", Some(Path::new("/tmp/seed"))),
+            vec![OsString::from("--operator-seed-path"), "/tmp/seed".into()]
+        );
+        assert_eq!(
+            approve_operator_args("op-1", None),
+            vec![OsString::from("--operator-id"), "op-1".into()]
+        );
     }
 }
