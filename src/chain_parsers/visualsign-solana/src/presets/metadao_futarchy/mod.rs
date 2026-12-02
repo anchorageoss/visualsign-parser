@@ -78,7 +78,7 @@ fn build_named_accounts(
     let Some(idl_instruction) = idl.instructions.iter().find(|inst| {
         inst.discriminator
             .as_ref()
-            .is_some_and(|disc| &instruction_data[0..8] == disc.as_slice())
+            .is_some_and(|disc| instruction_data.get(..disc.len()) == Some(disc.as_slice()))
     }) else {
         return NamedIdlAccounts::default();
     };
@@ -112,12 +112,8 @@ fn build_visualization(
         create_text_field("Discriminator", &parsed.discriminator)?,
     ];
 
-    let mut account_keys: Vec<&String> = named_accounts.named.keys().collect();
-    account_keys.sort();
-    for key in account_keys {
-        if let Some(addr) = named_accounts.named.get(key) {
-            expanded_fields.push(create_text_field(key, addr)?);
-        }
+    for (name, addr) in &named_accounts.named {
+        expanded_fields.push(create_text_field(name, addr)?);
     }
     for (index, pubkey) in named_accounts.remaining.iter().enumerate() {
         expanded_fields.push(create_text_field(&remaining_account_label(index), pubkey)?);
