@@ -1,7 +1,7 @@
 //! Command-line surface of the `solana-idl-fetch` tool.
 //!
-//! Modes and exit codes, byte-compatible with the Python script this crate
-//! replaces:
+//! Modes (the same as the Python script this crate replaces; the exit code
+//! for "no on-chain IDL" moved from 2 to 3):
 //!
 //! ```text
 //! solana-idl-fetch <program_id> [--rpc URL] [--out FILE]
@@ -14,9 +14,10 @@
 //!                 --idl <idl.json> --program-id <id>
 //! ```
 //!
-//! Exit codes: 0 fetched (or recorded), 2 the program has no on-chain IDL
-//! or the invocation itself is wrong, 1 every other error (record-mode
-//! validation, RPC and decoding failures).
+//! Exit codes: 0 fetched (or recorded), 3 ([`EXIT_NO_IDL`]) the program
+//! has no on-chain IDL, 2 the invocation itself is wrong (clap's usage-error
+//! code, so a usage error is never mistaken for "no IDL"), 1 every other
+//! error (record-mode validation, RPC and decoding failures).
 
 use anyhow::{Context as _, Result, bail};
 use clap::Parser;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::compare;
-use crate::json;
+use crate::json::{self, Json};
 use crate::record::{self, is_full_sha, record_path_for, sha256_hex, utc_now_iso};
 use crate::rpc::{HttpRpc, Rpc};
 use crate::solana::{
@@ -35,6 +36,14 @@ use crate::solana::{
 use solana_pubkey::Pubkey;
 
 pub const DEFAULT_RPC: &str = "https://api.mainnet-beta.solana.com";
+
+/// Exit code when the program publishes no on-chain Anchor IDL. Distinct
+/// from 2, which clap (and the missing-program-id check) use for usage
+/// errors.
+pub const EXIT_NO_IDL: i32 = 3;
+
+/// Exit code for a usage error, matching clap's.
+pub const EXIT_USAGE: i32 = 2;
 
 #[derive(Parser, Debug)]
 #[command(about = "Fetch the Anchor IDL a Solana program publishes on chain.")]
@@ -113,24 +122,46 @@ fn run(cli: &Cli) -> Result<i32> {
         return run_record_mode(cli, record_modes);
     }
     let Some(program_id) = cli.program_id.as_deref() else {
-        // argparse exits 2 for a missing positional argument.
+        // A missing positional argument is a usage error, like clap's.
         eprintln!("error: program_id is required unless recording a provenance record");
-        return Ok(2);
+        return Ok(EXIT_USAGE);
     };
     let rpc = HttpRpc::new(&cli.rpc)?;
-    run_fetch(cli, &rpc, program_id)
+    run_fetch(cli, &rpc, program_id, &mut std::io::stderr().lock())
 }
 
-fn run_fetch(cli: &Cli, rpc: &dyn Rpc, program_id: &str) -> Result<i32> {
+/// Fetch mode. Progress and the compare summary go to `stderr`.
+fn run_fetch(
+    cli: &Cli,
+    rpc: &dyn Rpc,
+    program_id: &str,
+    stderr: &mut dyn std::io::Write,
+) -> Result<i32> {
     let program = parse_program_id(program_id)?;
     let address = idl_address(&program)?;
     let info = rpc.get_account_info(&address.to_string(), None)?;
     let Some(data) = info.data else {
-        eprintln!("{program_id} has no on-chain Anchor IDL (account {address} not found)");
-        return Ok(2);
+        writeln!(
+            stderr,
+            "{program_id} has no on-chain Anchor IDL (account {address} not found)"
+        )?;
+        return Ok(EXIT_NO_IDL);
     };
     let idl = decode_idl_account(&data)?;
     let text = format!("{}\n", json::pretty(&idl));
+    // Read the --compare file before --out is written: with the same path
+    // for both, reading it afterwards would compare the IDL with itself.
+    let committed = cli
+        .compare
+        .as_deref()
+        .map(|committed_path| -> Result<Json> {
+            let committed_text = fs::read_to_string(committed_path)
+                .with_context(|| format!("failed to read {}", committed_path.display()))?;
+            json::parse(&committed_text)
+                .map_err(anyhow::Error::msg)
+                .with_context(|| format!("{} is not valid JSON", committed_path.display()))
+        })
+        .transpose()?;
     if let Some(out) = &cli.out {
         write_text_file(out, &text)?;
     } else {
@@ -140,15 +171,10 @@ fn run_fetch(cli: &Cli, rpc: &dyn Rpc, program_id: &str) -> Result<i32> {
             .context("failed to write the IDL JSON to stdout")?;
         stdout.flush().context("failed to flush stdout")?;
     }
-    eprintln!("IDL account: {address}");
-    if let Some(committed_path) = &cli.compare {
-        let committed_text = fs::read_to_string(committed_path)
-            .with_context(|| format!("failed to read {}", committed_path.display()))?;
-        let committed = json::parse(&committed_text)
-            .map_err(anyhow::Error::msg)
-            .with_context(|| format!("{} is not valid JSON", committed_path.display()))?;
-        for line in compare::compare_lines(&idl, &committed)? {
-            eprintln!("{line}");
+    writeln!(stderr, "IDL account: {address}")?;
+    if let Some(committed) = &committed {
+        for line in compare::compare_lines(&idl, committed)? {
+            writeln!(stderr, "{line}")?;
         }
     }
     if let Some(provenance) = &cli.provenance {
@@ -167,11 +193,11 @@ fn run_fetch(cli: &Cli, rpc: &dyn Rpc, program_id: &str) -> Result<i32> {
             last_deployed,
         );
         write_text_file(provenance, &record_text)?;
-        eprintln!("provenance record: {}", provenance.display());
-        eprintln!("rpc slot: {}", info.slot);
+        writeln!(stderr, "provenance record: {}", provenance.display())?;
+        writeln!(stderr, "rpc slot: {}", info.slot)?;
         match last_deployed {
-            Some(slot) => eprintln!("program last deployed slot: {slot}"),
-            None => eprintln!("program last deployed slot: unknown"),
+            Some(slot) => writeln!(stderr, "program last deployed slot: {slot}")?,
+            None => writeln!(stderr, "program last deployed slot: unknown")?,
         }
     }
     Ok(0)
@@ -274,5 +300,116 @@ pub fn main() -> i32 {
             eprintln!("error: {err:#}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::rpc::AccountInfo;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+
+    /// The System program id: valid base58.
+    const PROGRAM_ID: &str = "11111111111111111111111111111111";
+    const ONCHAIN_IDL: &str =
+        "{\"instructions\": [{\"name\": \"noop\", \"accounts\": [], \"args\": []}]}";
+    const COMMITTED_IDL: &str =
+        "{\"instructions\": [{\"name\": \"old\", \"accounts\": [], \"args\": []}]}\n";
+
+    /// Serves one canned getAccountInfo reply for every address.
+    struct FakeRpc {
+        data: Option<Vec<u8>>,
+    }
+
+    impl Rpc for FakeRpc {
+        fn get_account_info(
+            &self,
+            _address: &str,
+            _data_slice: Option<(u64, u64)>,
+        ) -> Result<AccountInfo> {
+            Ok(AccountInfo {
+                data: self.data.clone(),
+                owner: self.data.as_ref().map(|_| PROGRAM_ID.to_string()),
+                slot: 42,
+            })
+        }
+    }
+
+    /// Anchor IDL account bytes: discriminator, authority, u32 LE length,
+    /// zlib-compressed JSON.
+    fn idl_account_payload(idl_json_text: &str) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(idl_json_text.as_bytes()).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut data = Vec::new();
+        data.extend_from_slice(&[7u8; 8]);
+        data.extend_from_slice(&[0u8; 32]);
+        data.extend_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
+        data.extend_from_slice(&compressed);
+        data
+    }
+
+    fn parse_cli(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("solana-idl-fetch").chain(args.iter().copied()))
+            .unwrap()
+    }
+
+    #[test]
+    fn compare_against_the_out_path_reads_the_committed_idl_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("idl.json");
+        fs::write(&path, COMMITTED_IDL).unwrap();
+        let path_arg = path.to_string_lossy().into_owned();
+        let cli = parse_cli(&[PROGRAM_ID, "--out", &path_arg, "--compare", &path_arg]);
+        let rpc = FakeRpc {
+            data: Some(idl_account_payload(ONCHAIN_IDL)),
+        };
+        let mut stderr = Vec::new();
+        let code = run_fetch(&cli, &rpc, PROGRAM_ID, &mut stderr).unwrap();
+        assert_eq!(code, 0);
+        let stderr = String::from_utf8(stderr).unwrap();
+        // The committed file was compared before being overwritten.
+        assert!(stderr.contains("identical: no"), "{stderr}");
+        assert!(stderr.contains("added: noop"), "{stderr}");
+        assert!(stderr.contains("removed: old"), "{stderr}");
+        // And --out now holds the on-chain IDL.
+        let written = json::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            json::canonical(&written),
+            json::canonical(&json::parse(ONCHAIN_IDL).unwrap())
+        );
+    }
+
+    #[test]
+    fn unreadable_compare_file_leaves_out_unwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out.json");
+        let missing = tmp.path().join("missing.json");
+        let cli = parse_cli(&[
+            PROGRAM_ID,
+            "--out",
+            &out.to_string_lossy(),
+            "--compare",
+            &missing.to_string_lossy(),
+        ]);
+        let rpc = FakeRpc {
+            data: Some(idl_account_payload(ONCHAIN_IDL)),
+        };
+        assert!(run_fetch(&cli, &rpc, PROGRAM_ID, &mut Vec::new()).is_err());
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn missing_idl_account_exits_3() {
+        let cli = parse_cli(&[PROGRAM_ID]);
+        let rpc = FakeRpc { data: None };
+        let mut stderr = Vec::new();
+        let code = run_fetch(&cli, &rpc, PROGRAM_ID, &mut stderr).unwrap();
+        assert_eq!(code, EXIT_NO_IDL);
+        assert_eq!(code, 3);
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("has no on-chain Anchor IDL"), "{stderr}");
     }
 }

@@ -12,6 +12,9 @@ name: "Solana: fetch on-chain IDL"
 # Locally (from the repo root): cargo run --manifest-path src/Cargo.toml
 # --locked --release -q -p solana-idl-fetch -- <program_id> [--compare
 # <committed.json>]
+# The tool exits 0 when the IDL was fetched, 3 when the program publishes no
+# on-chain IDL (the `found` output is then 'false'), 2 on a usage error and 1
+# on any other error; anything but 0 or 3 fails the job.
 
 on:
   workflow_dispatch:
@@ -126,9 +129,11 @@ jobs:
               echo "program_last_deployed_slot: $last_deployed"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # solana-idl-fetch exit codes: 0 = IDL found, 3 = the program publishes
+          # no on-chain IDL, anything else (1 = error, 2 = usage error) fails.
           case $rc in
             0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
-            2) echo "found=false" >> "$GITHUB_OUTPUT" ;;
+            3) echo "found=false" >> "$GITHUB_OUTPUT" ;;
             *) exit "$rc" ;;
           esac
       - name: Upload the IDL and its provenance record

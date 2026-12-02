@@ -145,6 +145,17 @@ cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fet
 The record modes derive the record's path from `--idl` (`<file>.json` ->
 `<file>.provenance.json` next to it) and never touch the IDL itself.
 
+The on-chain fetch exits 0 when it wrote the IDL, 3 when the program publishes
+no on-chain Anchor IDL (fall back to a `repo`, `issuer` or `unknown` record),
+2 on a usage error and 1 on any other error (RPC, decoding, I/O). With
+`--compare`, the committed file is read before `--out` is written, so the two
+may name the same file.
+
+New `onchain` records carry `"tool": "solana-idl-fetch"`. Records written
+before the tool replaced the Python script carry
+`"tool": "scripts/fetch-solana-idl.py"`; both values are accepted, and those
+records are not rewritten.
+
 ### Parsing an instruction
 
 ```rust

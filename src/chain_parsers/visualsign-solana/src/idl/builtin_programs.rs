@@ -646,10 +646,18 @@ mod tests {
         }
         // And the other way: every ENTRIES line has an IDL file under presets/,
         // or the intermediate output decodes a program whose preset IDL is gone.
+        // Count the registered entries themselves, not `by_json`: that map is
+        // keyed by IDL JSON, so two ENTRIES lines sharing one JSON under
+        // different program ids would collapse into one and hide a line.
+        let registered_json_entries = preset_idl_configs()
+            .values()
+            .filter(|config| matches!(config.idl, solana_parser::CustomIdl::Json(_)))
+            .count();
         assert_eq!(
-            by_json.len(),
+            registered_json_entries,
             crate::PRESET_IDLS.len(),
-            "an ENTRIES line has no IDL file under presets/"
+            "ENTRIES in preset_idl_configs and the IDL files under presets/ differ in count \
+             (an ENTRIES line has no IDL file of its own, or two lines share one)"
         );
     }
 
@@ -756,10 +764,16 @@ mod tests {
                         "'onchain' record {record_rel} 'program_last_deployed_slot' must \
                          be an integer slot or null"
                     );
-                    assert_eq!(
-                        record_str(&record, "tool"),
-                        Some("scripts/fetch-solana-idl.py"),
-                        "'onchain' record {record_rel} 'tool' must name the fetch tool the committed records were written with"
+                    // New records name the Rust tool; records committed before
+                    // it replaced the Python script keep the script's path.
+                    let tool = record_str(&record, "tool");
+                    assert!(
+                        matches!(
+                            tool,
+                            Some("solana-idl-fetch" | "scripts/fetch-solana-idl.py")
+                        ),
+                        "'onchain' record {record_rel} 'tool' {tool:?} must name the fetch tool \
+                         (solana-idl-fetch, or scripts/fetch-solana-idl.py for older records)"
                     );
                 }
                 "repo" => {

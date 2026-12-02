@@ -133,7 +133,7 @@ cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fet
 # refreshing an existing preset: summarize what changed against the committed IDL
 cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- {PROGRAM_ID} --compare src/chain_parsers/visualsign-solana/src/presets/<preset>/<idl>.json > /dev/null
 ```
-Exit code 2 means the program publishes no on-chain IDL; fall back to Option C. The same fetch runs in CI as the "Solana: fetch on-chain IDL" workflow (`.github/workflows/solana-idl-fetch.yml`, manual dispatch or `workflow_call`), which uploads the IDL and its provenance record as an artifact.
+Exit code 3 means the program publishes no on-chain IDL; fall back to Option C. (Exit code 2 is a usage error, 1 any other failure.) The same fetch runs in CI as the "Solana: fetch on-chain IDL" workflow (`.github/workflows/solana-idl-fetch.yml`, manual dispatch or `workflow_call`), which uploads the IDL and its provenance record as an artifact.
 
 ### Option A: Local Anchor CLI
 ```bash
