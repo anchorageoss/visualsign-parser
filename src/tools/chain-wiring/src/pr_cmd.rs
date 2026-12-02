@@ -334,6 +334,9 @@ pub fn pr_check(root: &Path, rules: &Rules, args: &PrCheckArgs) -> Res<ExitCode>
                         ));
                     }
                 }
+                Err(e) if claims => failures.push(format!(
+                    "`{chain}` is declared C-free (PR body or `APPLE_NO_C_CRATES`) but `cargo tree` failed, so the claim is unverified: {e}"
+                )),
                 Err(e) => warnings.push(format!("`{chain}`: could not run cargo tree: {e}")),
             }
         }

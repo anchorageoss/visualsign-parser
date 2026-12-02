@@ -29,7 +29,7 @@ Follow this skill, not that page.
    `gh issue list --search "Chain support: <Variant> in:title"`.
 
 Run the tool from `src/`: `cargo run -q -p chain-wiring -- check <chain>` (add `--variant <Variant>`
-if it isn't the chain name capitalised). It's read-only, prints OK/MISSING/INFO per touch point and
+if it isn't the chain name in PascalCase, `foo-bar` -> `FooBar`). It's read-only, prints OK/MISSING/INFO per touch point and
 exits 1 on any MISSING. The touch points are data in `src/tools/chain-wiring/touchpoints.toml`.
 
 ## Tracking issue
@@ -133,7 +133,7 @@ Follow [wiring.md](wiring.md), in order. It has the exact file and snippet for e
 touch points. Then run:
 
 ```bash
-cd src && cargo run -q -p chain-wiring -- check <chain>    # --variant <Variant> if not just capitalised
+cd src && cargo run -q -p chain-wiring -- check <chain>    # --variant <Variant> if not the PascalCase name
 ```
 
 It exits 1 on any `MISSING`. `INFO` lines are the policy choices above; copy them into the PR.
