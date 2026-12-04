@@ -678,6 +678,12 @@ fn convert_to_visual_sign_payload(
 ) -> Result<SignablePayload, VisualSignError> {
     let network_name = networks::get_network_name(Some(chain_id));
     let fee_symbol = networks::get_fee_paying_asset_symbol(chain_id);
+    // Beacon request predeploys (EIP-7002/7251) are matched on the destination
+    // address alone, ahead of every registry, token and ABI path, and the tx
+    // value they receive is the request fee rather than an amount sent.
+    let beacon_request = transaction
+        .to()
+        .and_then(|to| contracts::core::beacon_requests::visualize(to, transaction.input()));
 
     let mut fields = vec![SignablePayloadField::TextV2 {
         common: SignablePayloadFieldCommon {
@@ -715,7 +721,12 @@ fn convert_to_visual_sign_payload(
         SignablePayloadField::AmountV2 {
             common: SignablePayloadFieldCommon {
                 fallback_text: fee_symbol.map_or_else(|| value.clone(), |s| format!("{value} {s}")),
-                label: "Value".to_string(),
+                label: if beacon_request.is_some() {
+                    "Request Fee"
+                } else {
+                    "Value"
+                }
+                .to_string(),
             },
             amount_v2: SignablePayloadFieldAmountV2 {
                 amount: value,
@@ -764,11 +775,12 @@ fn convert_to_visual_sign_payload(
     // Add contract call data if present
     let input = transaction.input();
     if !input.is_empty() {
-        let mut input_fields: Vec<SignablePayloadField> = Vec::new();
+        let mut input_fields: Vec<SignablePayloadField> = beacon_request.into_iter().collect();
 
         // Try to visualize using the registered visualizers
         let chain_id_val = chain_id;
-        if let Some(to_address) = transaction.to()
+        if input_fields.is_empty()
+            && let Some(to_address) = transaction.to()
             && let Some(contract_type) =
                 layered_registry.lookup(|r| r.get_contract_type(chain_id_val, to_address))
             && visualizer_registry.get(&contract_type).is_some()
@@ -2929,5 +2941,77 @@ mod tests {
         tx.encode_for_signing(&mut encoded);
         let decoded = decode_transaction_bytes(&encoded, false).unwrap();
         assert_eq!(decoded, TypedTransaction::Eip1559(tx));
+    }
+
+    fn hoodi_tx_to(to: Address, calldata_hex: &str) -> SignablePayload {
+        let tx = TypedTransaction::Eip1559(alloy_consensus::TxEip1559 {
+            chain_id: 560_048,
+            nonce: 0,
+            gas_limit: 200_000,
+            max_fee_per_gas: 2_000_000_000,
+            max_priority_fee_per_gas: 1_000_000_000,
+            to: alloy_primitives::TxKind::Call(to),
+            value: U256::from(1u8),
+            access_list: Default::default(),
+            input: Bytes::from(hex::decode(calldata_hex).unwrap()),
+        });
+        EthereumVisualSignConverter::new()
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap()
+    }
+
+    fn field_labels(payload: &SignablePayload) -> Vec<String> {
+        payload.fields.iter().map(|f| f.label().clone()).collect()
+    }
+
+    const HOODI_WITHDRAWAL_CALLDATA: &str = "81562d85df2e44e275afd8c89800cc9a9a89361dd3f5fe9d67c8f08a30b50345b8438ec83912d7857ac2e0bd8ae78fe100000000005749ff";
+
+    #[test]
+    fn test_beacon_withdrawal_request_on_hoodi() {
+        let payload = hoodi_tx_to(
+            contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            HOODI_WITHDRAWAL_CALLDATA,
+        );
+        let labels = field_labels(&payload);
+        assert!(labels.contains(&"Request Fee".to_string()), "{labels:?}");
+        assert!(!labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(
+            labels.contains(&"Validator Partial Withdrawal".to_string()),
+            "{labels:?}"
+        );
+        assert!(!labels.contains(&"Input Data".to_string()), "{labels:?}");
+
+        let rendered = serde_json::to_string(&payload).unwrap();
+        assert!(rendered.contains("0x81562d85df2e44e275afd8c89800cc9a9a89361dd3f5fe9d67c8f08a30b50345b8438ec83912d7857ac2e0bd8ae78fe1"));
+        assert!(rendered.contains("0.005720575"));
+        assert!(rendered.contains("5720575 gwei"));
+    }
+
+    #[test]
+    fn test_beacon_request_calldata_to_other_address_is_not_decoded() {
+        let payload = hoodi_tx_to(Address::repeat_byte(0x11), HOODI_WITHDRAWAL_CALLDATA);
+        let labels = field_labels(&payload);
+        assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(labels.contains(&"Input Data".to_string()), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.contains("Validator")),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn test_beacon_request_wrong_length_falls_back_to_raw() {
+        for to in [
+            contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            contracts::core::beacon_requests::CONSOLIDATION_REQUEST_PREDEPLOY,
+        ] {
+            let payload = hoodi_tx_to(to, &HOODI_WITHDRAWAL_CALLDATA[..108]);
+            let labels = field_labels(&payload);
+            assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+            assert!(labels.contains(&"Input Data".to_string()), "{labels:?}");
+        }
     }
 }
