@@ -28,6 +28,7 @@ members = [
   "tools/idl-meta",
   "tools/chain-wiring",
   "tools/solana-idl-fetch",
+  "tools/solana-idl-sync",
 ]
 
 resolver = "3"
