@@ -18,6 +18,8 @@
   - changed-files:
       - any-glob-to-any-file:
           - 'src/chain_parsers/visualsign-hyperliquid/**'
+          - 'src/tools/hyperliquid-drift/**'
+          - '.github/workflows/hyperliquid-sdk-drift.yml'
 
 "chain:tron":
   - changed-files:

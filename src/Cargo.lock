@@ -5135,6 +5135,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperliquid-drift"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "regex",
+ "visualsign-hyperliquid",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.64"
 source = "registry+https://github.com/rust-lang/crates.io-index"

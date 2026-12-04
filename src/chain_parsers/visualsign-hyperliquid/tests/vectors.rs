@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use visualsign::vsptrait::{Transaction, VisualSignConverterFromString, VisualSignOptions};
-use visualsign_hyperliquid::{HyperliquidTransaction, HyperliquidVisualSignConverter};
+use visualsign_hyperliquid::{HyperliquidTransaction, HyperliquidVisualSignConverter, sdk_pin};
 
 #[derive(Deserialize)]
 struct VectorFile {
@@ -47,7 +47,17 @@ fn render(payload: &str) -> String {
 #[test]
 fn vectors_come_from_the_pinned_sdk() {
     let file = load();
-    assert_eq!(file.provenance["hyperliquidPythonSdk"], "0.24.0");
+    // The drift check compares upstream against the pins recorded in `sdk_pin`.
+    assert_eq!(
+        file.provenance["hyperliquidPythonSdk"],
+        sdk_pin::SDK_VERSION
+    );
+    let generator = std::fs::read_to_string(crate_dir().join("tests/vectors/generate.py")).unwrap();
+    let pinned = format!("\nSDK_VERSION = \"{}\"\n", sdk_pin::SDK_VERSION);
+    assert!(
+        generator.contains(&pinned),
+        "generate.py pins another SDK version"
+    );
     assert!(file.vectors.len() >= 50, "vector set shrank");
 }
 

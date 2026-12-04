@@ -1,0 +1,158 @@
+name: Hyperliquid SDK drift
+
+# The Hyperliquid parser is fail-closed and pinned to one hyperliquid-python-sdk release
+# (src/chain_parsers/visualsign-hyperliquid/src/sdk_pin.rs). Hyperliquid payloads carry no
+# protocol version, so weekly: fetch signing.py and exchange.py from the latest SDK release,
+# compare what they sign with the parser's pins (src/tools/hyperliquid-drift), and open or
+# update one issue labelled hyperliquid-sdk-drift when they differ. When they match again,
+# an open drift issue is closed. The pin itself is only ever moved by hand.
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hyperliquid-sdk-drift
+  cancel-in-progress: false
+
+env:
+  SDK_REPO: hyperliquid-dex/hyperliquid-python-sdk
+
+jobs:
+  # Builds and runs repository code on files downloaded from upstream. Holds no write token:
+  # it only reports the result for the issue job.
+  check:
+    name: Compare the latest SDK with the parser's pins
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      status: ${{ steps.drift.outputs.status }}
+      release: ${{ steps.fetch.outputs.release }}
+      report: ${{ steps.drift.outputs.report }}
+    steps:
+      - name: git checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+      - name: Build hyperliquid-drift
+        working-directory: src
+        run: cargo build --locked -q -p hyperliquid-drift
+      - name: Fetch the latest SDK release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$SDK_REPO/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: unexpected release tag '$tag'" >&2; exit 1; }
+          sha=$(gh api "repos/$SDK_REPO/commits/$tag" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: unexpected commit '$sha'" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sdk"
+          for f in hyperliquid/utils/signing.py hyperliquid/exchange.py; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/$SDK_REPO/contents/$f?ref=$sha" \
+              > "$RUNNER_TEMP/sdk/$(basename "$f")"
+          done
+          echo "release=$tag (commit $sha)" >> "$GITHUB_OUTPUT"
+      - name: Compare
+        id: drift
+        env:
+          RELEASE: ${{ steps.fetch.outputs.release }}
+        run: |
+          set -uo pipefail
+          sdk="$RUNNER_TEMP/sdk"
+          src/target/debug/hyperliquid-drift --signing "$sdk/signing.py" --exchange "$sdk/exchange.py" \
+            --upstream "$RELEASE" --report "$sdk/report.md" 2> "$sdk/error.txt"
+          code=$?
+          case "$code" in
+            0) status=ok ;;
+            3) status=drift ;;
+            *)
+              status=error
+              {
+                echo "## Hyperliquid SDK drift check failed"
+                echo
+                echo "hyperliquid-drift could not read $RELEASE (exit $code). The upstream sources may have"
+                echo "changed shape; update the scanner in src/tools/hyperliquid-drift."
+                echo
+                echo '```text'
+                head -c 4000 "$sdk/error.txt"
+                echo
+                echo '```'
+              } > "$sdk/report.md"
+              ;;
+          esac
+          cat "$sdk/report.md" >> "$GITHUB_STEP_SUMMARY"
+          delim="REPORT_$(openssl rand -hex 16)"
+          {
+            echo "status=$status"
+            echo "report<<$delim"
+            head -c 60000 "$sdk/report.md"
+            echo
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
+  # Holds the issues token and runs no repository code.
+  issue:
+    name: Open, update or close the drift issue
+    needs: check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Sync the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATUS: ${{ needs.check.outputs.status }}
+          RELEASE: ${{ needs.check.outputs.release }}
+          REPORT: ${{ needs.check.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          label=hyperliquid-sdk-drift
+          title="Hyperliquid SDK drift: parser pins differ from the latest hyperliquid-python-sdk"
+          existing=$(gh issue list --state open --label "$label" --json number --jq '.[0].number // empty')
+          # The body holds no run-specific text, so an unchanged report leaves the issue alone.
+          body="$RUNNER_TEMP/body.md"
+          printf '%s\n' "$REPORT" > "$body"
+          marker="<!-- hyperliquid-sdk-drift report $(sha256sum "$body" | cut -c1-64) -->"
+          printf '\n---\nOpened by the Hyperliquid SDK drift workflow (.github/workflows/hyperliquid-sdk-drift.yml).\n%s\n' \
+            "$marker" >> "$body"
+          case "$STATUS" in
+            ok)
+              if [ -n "$existing" ]; then
+                gh issue close "$existing" --comment "No drift against $RELEASE: $RUN_URL"
+              fi
+              echo "No drift against $RELEASE."
+              ;;
+            drift | error)
+              if [ -z "$existing" ]; then
+                gh label create "$label" --color D93F0B \
+                  --description "The Hyperliquid parser's pinned SDK schema differs from upstream" --force
+                gh issue create --title "$title" --label "$label" --body-file "$body"
+                echo "Opened a drift issue for $RELEASE: $RUN_URL"
+              elif gh issue view "$existing" --json body --jq .body | grep -F "$marker" > /dev/null; then
+                echo "#$existing already holds this report."
+              else
+                gh issue edit "$existing" --body-file "$body"
+                gh issue comment "$existing" --body "Report updated for $RELEASE: $RUN_URL"
+              fi
+              if [ "$STATUS" = error ]; then
+                echo "::error::hyperliquid-drift failed; see the job summary of the check job."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::unexpected status '$STATUS'"
+              exit 1
+              ;;
+          esac

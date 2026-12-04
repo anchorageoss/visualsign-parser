@@ -31,13 +31,15 @@ pub const MAX_INPUT_BYTES: usize = 256 * 1024;
 pub const MAX_DEPTH: usize = 16;
 
 const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
-const EIP712_DOMAIN_FIELDS: &[(&str, &str)] = &[
+/// The pinned `EIP712Domain` field list, shared by L1 and user-signed typed data.
+pub const EIP712_DOMAIN_FIELDS: &[(&str, &str)] = &[
     ("name", "string"),
     ("version", "string"),
     ("chainId", "uint256"),
     ("verifyingContract", "address"),
 ];
-const AGENT_FIELDS: &[(&str, &str)] = &[("source", "string"), ("connectionId", "bytes32")];
+/// The pinned field list of the L1 `Agent` struct.
+pub const AGENT_FIELDS: &[(&str, &str)] = &[("source", "string"), ("connectionId", "bytes32")];
 
 /// A verified L1 action.
 ///

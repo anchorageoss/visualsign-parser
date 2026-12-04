@@ -21,6 +21,7 @@ pub mod hash;
 pub mod input;
 pub mod l1;
 mod render;
+pub mod sdk_pin;
 pub mod tx;
 pub mod user_signed;
 
