@@ -144,6 +144,14 @@ fn build_abi_mappings_from_files(
                 .identifier
                 .parse::<alloy_primitives::Address>()
                 .map_err(|e| format!("invalid contract address: {e}"))?;
+            let (_, skipped) = crate::abi_registry::parse_abi_lenient(&json)
+                .map_err(|e| format!("invalid ABI: {e}"))?;
+            for reason in &skipped {
+                eprintln!(
+                    "  Warning: ABI for {}: skipped {reason}",
+                    components.identifier
+                );
+            }
             let signature = sign_abi_for_cli(&json, &addr, chain_id)
                 .map_err(|e| format!("failed to sign ABI: {e}"))?;
             Ok(Abi {
@@ -405,7 +413,10 @@ mod tests {
 
     #[test]
     fn test_create_chain_metadata_with_abi_mappings() {
-        let path = write_temp_json("eth_abi.json", r#"[{"type":"function","name":"swap"}]"#);
+        let path = write_temp_json(
+            "eth_abi.json",
+            r#"[{"type":"function","name":"swap","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
         let mappings = vec![format!(
             "Token:{}:0xdAC17F958D2ee523a2206206994597C13D831ec7",
             path.display()
@@ -447,9 +458,27 @@ mod tests {
     }
 
     #[test]
+    fn test_abi_file_with_no_valid_entries_is_not_counted() {
+        let path = write_temp_json("not_an_abi.json", r#"{"abi": []}"#);
+        let mappings = vec![format!(
+            "Bad:{}:0xdAC17F958D2ee523a2206206994597C13D831ec7",
+            path.display()
+        )];
+        let (built, valid_count) = build_abi_mappings_from_files(&mappings, 1);
+        assert_eq!(valid_count, 0);
+        assert!(built.is_empty());
+    }
+
+    #[test]
     fn test_create_chain_metadata_multiple_abi_mappings() {
-        let path1 = write_temp_json("abi_a.json", r#"[{"type":"function","name":"a"}]"#);
-        let path2 = write_temp_json("abi_b.json", r#"[{"type":"function","name":"b"}]"#);
+        let path1 = write_temp_json(
+            "abi_a.json",
+            r#"[{"type":"function","name":"a","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
+        let path2 = write_temp_json(
+            "abi_b.json",
+            r#"[{"type":"function","name":"b","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
         let mappings = vec![
             format!(
                 "A:{}:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
@@ -492,9 +521,14 @@ mod tests {
 
     #[test]
     fn test_proxy_mapping_stamps_type_on_existing_entry() {
-        let proxy_path =
-            write_temp_json("proxy.json", r#"[{"type":"function","name":"upgradeTo"}]"#);
-        let impl_path = write_temp_json("impl.json", r#"[{"type":"function","name":"transfer"}]"#);
+        let proxy_path = write_temp_json(
+            "proxy.json",
+            r#"[{"type":"function","name":"upgradeTo","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
+        let impl_path = write_temp_json(
+            "impl.json",
+            r#"[{"type":"function","name":"transfer","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
         let abi_mappings = vec![
             format!("Proxy:{}:{PROXY}", proxy_path.display()),
             format!("Impl:{}:{IMPL}", impl_path.display()),
@@ -523,7 +557,10 @@ mod tests {
     fn test_proxy_mapping_synthesizes_entry_when_no_abi_file() {
         // Only the implementation has an ABI file; the proxy is declared purely
         // via --abi-proxy-mappings.
-        let impl_path = write_temp_json("impl2.json", r#"[{"type":"function","name":"transfer"}]"#);
+        let impl_path = write_temp_json(
+            "impl2.json",
+            r#"[{"type":"function","name":"transfer","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
         let abi_mappings = vec![format!("Impl:{}:{IMPL}", impl_path.display())];
         let proxy_links = vec![format!("{PROXY}:{IMPL}")];
 
@@ -682,7 +719,10 @@ mod tests {
 
     #[test]
     fn test_proxy_mapping_invalid_link_skipped() {
-        let impl_path = write_temp_json("impl3.json", r#"[{"type":"function","name":"transfer"}]"#);
+        let impl_path = write_temp_json(
+            "impl3.json",
+            r#"[{"type":"function","name":"transfer","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
         let abi_mappings = vec![format!("Impl:{}:{IMPL}", impl_path.display())];
         // Malformed: missing impl, and bad proxy address.
         let proxy_links = vec!["0xnothex:0xalsobad".to_string(), "noseparator".to_string()];
@@ -707,10 +747,12 @@ mod tests {
         // Use a freshly created pair so the uppercase vs lowercase contrast is clear.
         let proxy_uc_path = write_temp_json(
             "proxy_uc.json",
-            r#"[{"type":"function","name":"upgradeTo"}]"#,
+            r#"[{"type":"function","name":"upgradeTo","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
         );
-        let impl_uc_path =
-            write_temp_json("impl_uc.json", r#"[{"type":"function","name":"transfer"}]"#);
+        let impl_uc_path = write_temp_json(
+            "impl_uc.json",
+            r#"[{"type":"function","name":"transfer","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        );
 
         // Register the ABI with uppercase address in --abi-json-mappings.
         let abi_mappings_uc = vec![

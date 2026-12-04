@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use alloy_json_abi::JsonAbi;
+use alloy_json_abi::{AbiItem, JsonAbi};
 use alloy_primitives::Address;
 
 /// Type alias for chain ID
@@ -42,6 +42,50 @@ struct AddressMapping {
     abi_kind: AbiKind,
     /// For proxies, the implementation address to resolve for calldata decoding.
     implementation: Option<Address>,
+}
+
+/// Parses a JSON ABI, keeping every valid entry when some entries are malformed.
+///
+/// Real-world ABIs (block explorers, merged proxy + implementation files) often
+/// carry entries alloy rejects: events without `anonymous`, an empty
+/// `stateMutability`, or a second constructor. A strict parse drops the whole
+/// ABI for any of these, so every call renders as raw calldata. Instead, an
+/// empty `stateMutability` is treated as absent (it does not affect the
+/// selector), duplicate constructors keep the first, and any other bad entry is
+/// skipped and described in the returned list.
+///
+/// Fails if the input is not a JSON array, or if it has entries and none parse.
+pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), String> {
+    if let Ok(abi) = serde_json::from_str::<JsonAbi>(abi_json) {
+        return Ok((abi, Vec::new()));
+    }
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(abi_json).map_err(|e| format!("ABI is not a JSON array: {e}"))?;
+    let total = entries.len();
+    let mut skipped = Vec::new();
+    let mut items = Vec::with_capacity(total);
+    for (i, mut entry) in entries.into_iter().enumerate() {
+        if let Some(obj) = entry.as_object_mut()
+            && obj.get("stateMutability").and_then(|v| v.as_str()) == Some("")
+        {
+            obj.remove("stateMutability");
+        }
+        let describe = || {
+            let field = |k: &str| entry.get(k).and_then(|v| v.as_str()).unwrap_or("?");
+            format!("entry {i} ({} {})", field("type"), field("name"))
+        };
+        match serde_json::from_value::<AbiItem<'static>>(entry.clone()) {
+            Ok(item) => items.push(item),
+            Err(e) => skipped.push(format!("{}: {e}", describe())),
+        }
+    }
+    if items.is_empty() && total > 0 {
+        return Err(format!(
+            "no valid ABI entries out of {total}: {}",
+            skipped.join("; ")
+        ));
+    }
+    Ok((items.into_iter().collect(), skipped))
 }
 
 /// Registry for compile-time embedded ABIs
@@ -100,7 +144,10 @@ impl AbiRegistry {
         name: &str,
         abi_json: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let abi = serde_json::from_str::<JsonAbi>(abi_json)?;
+        let (abi, skipped) = parse_abi_lenient(abi_json)?;
+        for reason in &skipped {
+            log::warn!("ABI '{name}': skipped {reason}");
+        }
         Arc::get_mut(&mut self.abis)
             .expect("ABI map should be mutable")
             .insert(name.to_string(), Arc::new(abi));
@@ -262,6 +309,53 @@ mod tests {
         let mut registry = AbiRegistry::new();
         let result = registry.register_abi("Invalid", "not valid json");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_lenient_parse_keeps_valid_entries() {
+        // A merged proxy + implementation ABI as block explorers return it: an
+        // event without `anonymous`, an empty `stateMutability`, two
+        // constructors, and one entry that is not an ABI item at all.
+        const MESSY_ABI: &str = r#"[
+            {"type": "constructor", "inputs": [], "stateMutability": "nonpayable"},
+            {"type": "constructor", "inputs": [{"name": "x", "type": "uint256"}], "stateMutability": "nonpayable"},
+            {"type": "event", "name": "Upgraded", "inputs": [{"name": "impl", "type": "address"}]},
+            {"type": "function", "name": "deposit", "inputs": [], "outputs": [], "stateMutability": ""},
+            {"type": "function", "name": "transfer", "inputs": [
+                {"name": "to", "type": "address"}, {"name": "amount", "type": "uint256"}
+            ], "outputs": [{"name": "", "type": "bool"}], "stateMutability": "nonpayable"},
+            {"type": "bogus"}
+        ]"#;
+        assert!(serde_json::from_str::<JsonAbi>(MESSY_ABI).is_err());
+
+        let (abi, skipped) = parse_abi_lenient(MESSY_ABI).unwrap();
+        let names: Vec<&str> = abi.functions().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["deposit", "transfer"]);
+        assert!(abi.constructor().unwrap().inputs.is_empty());
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert!(
+            skipped[0].starts_with("entry 2 (event Upgraded)"),
+            "{skipped:?}"
+        );
+        assert!(skipped[1].starts_with("entry 5 (bogus ?)"), "{skipped:?}");
+
+        let mut registry = AbiRegistry::new();
+        registry.register_abi("Messy", MESSY_ABI).unwrap();
+        assert_eq!(registry.get_abi("Messy").unwrap().functions().count(), 2);
+    }
+
+    #[test]
+    fn test_lenient_parse_rejects_non_abi() {
+        assert!(parse_abi_lenient(r#"{"abi": []}"#).is_err());
+        assert!(parse_abi_lenient(r#"[{"type": "bogus"}]"#).is_err());
+        assert!(
+            parse_abi_lenient("[]")
+                .unwrap()
+                .0
+                .functions()
+                .next()
+                .is_none()
+        );
     }
 
     #[test]
