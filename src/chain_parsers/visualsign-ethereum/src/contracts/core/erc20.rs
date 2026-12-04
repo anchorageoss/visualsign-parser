@@ -99,8 +99,8 @@ impl ERC20Visualizer {
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: shown.amount.clone(),
-                            abbreviation: shown.abbreviation.clone(),
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
@@ -176,8 +176,8 @@ impl ERC20Visualizer {
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: shown.amount.clone(),
-                            abbreviation: shown.abbreviation.clone(),
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
@@ -241,8 +241,8 @@ impl ERC20Visualizer {
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: shown.amount.clone(),
-                            abbreviation: shown.abbreviation.clone(),
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
