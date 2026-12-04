@@ -555,7 +555,7 @@ fn try_known_token_dispatch(
         .get_token_metadata(chain_id, to_address)?;
     let decoded = match token.erc_standard {
         token_metadata::ErcStandard::Erc20 => (contracts::core::ERC20Visualizer {})
-            .visualize_tx_commands_for_token(input, Some(token)),
+            .visualize_tx_commands_for_token(input, chain_id.map(|_| token)),
         // `ERC721Visualizer::visualize_tx_commands` currently returns `None`
         // for all inputs (no built-in ERC721 decoder yet). A follow-up can add
         // minimal transferFrom/safeTransferFrom decoding for UX.
@@ -2247,6 +2247,41 @@ mod tests {
             rendered.contains("Amount"),
             "expected built-in ERC20 'Amount' rendering (global Erc20 won): {rendered}",
         );
+    }
+
+    #[test]
+    fn test_known_token_dispatch_without_chain_id_shows_raw_amount() {
+        let token_addr: Address = "0xc0c0000000000000000000000000000000000001"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000beef"
+            .parse()
+            .unwrap();
+        let mut global = ContractRegistry::new();
+        global
+            .register_token(
+                1,
+                TokenMetadata {
+                    symbol: "USDC".to_string(),
+                    name: "USD Coin".to_string(),
+                    erc_standard: ErcStandard::Erc20,
+                    contract_address: token_addr.to_string(),
+                    decimals: 6,
+                },
+            )
+            .unwrap();
+        let layered = LayeredRegistry::new(Arc::new(global));
+        let call = IERC20::transferCall {
+            to: recipient,
+            amount: U256::from(1_500_000u64),
+        };
+        let calldata = Bytes::from(IERC20::transferCall::abi_encode(&call));
+
+        let fields = try_known_token_dispatch(&layered, None, token_addr, &calldata)
+            .expect("known token must short-circuit to Some(..)");
+        let rendered = serde_json::to_string(&fields).unwrap();
+        assert!(rendered.contains("1500000"), "{rendered}");
+        assert!(!rendered.contains("USDC"), "{rendered}");
     }
 
     #[test]

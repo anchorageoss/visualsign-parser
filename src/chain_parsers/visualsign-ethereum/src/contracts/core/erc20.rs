@@ -31,6 +31,7 @@ pub struct ERC20Visualizer {}
 struct DisplayAmount {
     amount: String,
     abbreviation: Option<String>,
+    fallback: String,
     phrase: String,
 }
 
@@ -39,6 +40,7 @@ fn display_amount(raw: U256, token: Option<&TokenMetadata>) -> DisplayAmount {
         && let Ok(amount) = format_units(raw, token.decimals)
     {
         return DisplayAmount {
+            fallback: format!("{amount} {}", token.symbol),
             phrase: format!("{amount} {}", token.symbol),
             abbreviation: Some(token.symbol.clone()),
             amount,
@@ -47,6 +49,7 @@ fn display_amount(raw: U256, token: Option<&TokenMetadata>) -> DisplayAmount {
     DisplayAmount {
         amount: raw.to_string(),
         abbreviation: None,
+        fallback: raw.to_string(),
         phrase: format!("{raw} tokens"),
     }
 }
@@ -95,7 +98,7 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: shown.amount.clone(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
@@ -172,7 +175,7 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: shown.amount.clone(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
@@ -237,7 +240,7 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: shown.amount.clone(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
