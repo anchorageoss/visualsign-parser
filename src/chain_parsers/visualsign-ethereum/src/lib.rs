@@ -550,13 +550,12 @@ fn try_known_token_dispatch(
     to_address: alloy_primitives::Address,
     input: &[u8],
 ) -> Option<Vec<SignablePayloadField>> {
-    let erc_standard = layered_registry
+    let token = layered_registry
         .global()
-        .get_token_erc_standard(chain_id, to_address)?;
-    let decoded = match erc_standard {
-        token_metadata::ErcStandard::Erc20 => {
-            (contracts::core::ERC20Visualizer {}).visualize_tx_commands(input)
-        }
+        .get_token_metadata(chain_id, to_address)?;
+    let decoded = match token.erc_standard {
+        token_metadata::ErcStandard::Erc20 => (contracts::core::ERC20Visualizer {})
+            .visualize_tx_commands_for_token(input, Some(token)),
         // `ERC721Visualizer::visualize_tx_commands` currently returns `None`
         // for all inputs (no built-in ERC721 decoder yet). A follow-up can add
         // minimal transferFrom/safeTransferFrom decoding for UX.
@@ -1295,6 +1294,75 @@ mod tests {
             !rendered.contains("safety_deposit"),
             "caller ABI param name must not appear anywhere in the rendered payload: {rendered}",
         );
+    }
+
+    #[test]
+    fn test_known_token_transfer_uses_decimals_and_symbol() {
+        let usdc_address: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000beef"
+            .parse()
+            .unwrap();
+        let mut registry = ContractRegistry::new();
+        registry
+            .register_token(
+                1,
+                TokenMetadata {
+                    symbol: "USDC".to_string(),
+                    name: "USD Coin".to_string(),
+                    erc_standard: ErcStandard::Erc20,
+                    contract_address: usdc_address.to_string(),
+                    decimals: 6,
+                },
+            )
+            .unwrap();
+        let converter = EthereumVisualSignConverter::with_registry(Arc::new(registry));
+
+        let call = IERC20::transferCall {
+            to: recipient,
+            amount: U256::from(790_956u64),
+        };
+        let tx = TypedTransaction::Legacy(TxLegacy {
+            chain_id: Some(ChainId::from(1u64)),
+            nonce: 0,
+            gas_price: 1_000_000_000u128,
+            gas_limit: 50_000,
+            to: alloy_primitives::TxKind::Call(usdc_address),
+            value: U256::ZERO,
+            input: Bytes::from(IERC20::transferCall::abi_encode(&call)),
+        });
+        let payload = converter
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap();
+
+        let Some(SignablePayloadField::PreviewLayout { preview_layout, .. }) = payload
+            .fields
+            .iter()
+            .find(|f| matches!(f, SignablePayloadField::PreviewLayout { .. }))
+        else {
+            panic!("expected the built-in ERC20 PreviewLayout");
+        };
+        assert_eq!(
+            preview_layout.subtitle.as_ref().unwrap().text,
+            format!("Transfer 0.790956 USDC to {recipient:?}")
+        );
+        let amount = preview_layout
+            .expanded
+            .as_ref()
+            .unwrap()
+            .fields
+            .iter()
+            .find_map(|f| match &f.signable_payload_field {
+                SignablePayloadField::AmountV2 { amount_v2, .. } => Some(amount_v2),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(amount.amount, "0.790956");
+        assert_eq!(amount.abbreviation.as_deref(), Some("USDC"));
     }
 
     /// When the tx carries an explicit chain_id and the caller-supplied metadata
