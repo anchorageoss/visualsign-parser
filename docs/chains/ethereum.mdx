@@ -86,7 +86,7 @@ Of those, the **built-in token metadata** ships only for five chains:
 - `OPTIMISM_MAINNET` (chain ID 10)
 - `BASE_MAINNET` (chain ID 8453)
 
-On other recognized chains, the parser still labels the network and decodes calldata; token symbol and decimal resolution is limited to the built-in registry (wallet-supplied token metadata via `chain_metadata` is not yet supported). Pass the actual `network_id` for the chain you're parsing; the metadata value overrides the transaction's embedded chain ID, so reusing an unrelated `network_id` will mislabel the network and may affect protocol address matching.
+On other recognized chains, the parser still labels the network and decodes calldata; token symbol and decimal resolution is limited to the built-in registry (wallet-supplied token metadata via `chain_metadata` is not yet supported). The transaction's embedded chain ID decides the network. A `network_id` in metadata is only a cross-check: if it resolves to a different chain, the parser refuses to produce a payload, so omit it or pass the actual one.
 
 ## Example outputs
 

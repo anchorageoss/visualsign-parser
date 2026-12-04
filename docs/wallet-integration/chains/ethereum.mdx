@@ -51,9 +51,9 @@ The parser itself **recognizes many more `network_id` values** (Ethereum testnet
 
 ### How `network_id` resolves to a chain ID
 
-The `network_id` you pass in metadata takes priority over the transaction's embedded chain ID (`resolve_chain_id` in `src/chain_parsers/visualsign-ethereum/src/lib.rs`). If both are present and disagree, the parser uses the metadata value and logs a warning. If you omit `network_id`, the parser uses the chain ID embedded in the transaction (present in EIP-1559 and EIP-155 legacy transactions). It only defaults to Ethereum mainnet when no chain ID is available from either source, which is only possible for pre-EIP-155 legacy transactions.
+The chain ID embedded in the transaction is authoritative (`resolve_chain_id` in `src/chain_parsers/visualsign-ethereum/src/lib.rs`). A `network_id` in metadata is only a cross-check: if it resolves to a different chain, the parser refuses to produce a payload, and a value the parser does not recognize is ignored. `network_id` decides the chain only for pre-EIP-155 legacy transactions, which carry no chain ID; with neither, the parser defaults to Ethereum mainnet.
 
-To parse a transaction for a chain outside the five with built-in token metadata, pass the **actual** `network_id` for that chain (e.g. `BSC_MAINNET`, `AVALANCHE_MAINNET`) or omit `network_id` entirely and let the transaction's chain ID drive resolution. **Do not** reuse one of the five token-covered `network_id`s for an unrelated chain: it will mislabel the Network field and may change protocol address matching.
+For any chain, you can omit `network_id` and let the transaction's chain ID drive resolution. If you pass one, it must be the **actual** `network_id` for that chain (e.g. `BSC_MAINNET`, `AVALANCHE_MAINNET`): reusing one of the five token-covered `network_id`s for an unrelated chain makes the parse fail with a chain ID mismatch.
 
 ## What's auto-decoded versus what needs an ABI
 
