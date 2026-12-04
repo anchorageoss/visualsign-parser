@@ -208,6 +208,25 @@ tvc-deploy create-policies --file templates/readonly-policy.json \
   --vars readonly-vars.json --org <alias>
 ```
 
+### Checking a user's permissions before they need them
+
+Turnkey has no dry run, so a missing policy only shows up as a rejected
+activity. `check-permissions` evaluates the org's root quorum and policies
+offline for each TVC app lifecycle step (create app, create deployment,
+approve manifest, set live, delete/restore deployment, delete app), as if the
+user approved alone:
+
+```
+tvc-deploy check-permissions --org <alias> --user <id|email|display name>
+```
+
+Each step prints `OK` with the root quorum or the allowing policy, `DENIED`
+with the deny policy, `MISSING`, or `UNKNOWN` when a policy uses an expression
+the checker can't read (it never guesses). It exits non-zero if a required
+step isn't `OK`. `create operator` is optional: `tvc app create` registers new
+operators inside the app activity. A root quorum of one bypasses policies, so
+an org where someone is root says little about whether the policies are right.
+
 ## Deploying
 
 ### Choosing the ABI trust posture
