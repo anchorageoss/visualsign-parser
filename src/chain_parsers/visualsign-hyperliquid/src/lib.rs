@@ -14,6 +14,7 @@
 //! Everything not on an allowlist is refused: unknown action types, unknown
 //! user-signed primary types, and unknown fields.
 
+pub mod address;
 #[cfg(feature = "cli-plugin")]
 pub mod cli_plugin;
 pub mod hash;

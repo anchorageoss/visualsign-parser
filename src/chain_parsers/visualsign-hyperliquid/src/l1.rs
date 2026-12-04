@@ -7,6 +7,9 @@
 //! byte-for-byte (see [`crate::input`]), so a field order, an omitted-vs-null choice or
 //! an integer type that differs from what was hashed is refused rather than shown.
 //!
+//! Addresses are [`HexAddress`]: checked to be `0x` + 40 hex digits at parse time and
+//! re-encoded as the exact string that was hashed (msgpack has no address type).
+//!
 //! Optional keys the SDK omits when unset use `skip_serializing_if`; keys the SDK sends
 //! as `null` (for example `maxGas` and `schema` in `registerAsset`) do not.
 //!
@@ -15,6 +18,8 @@
 //! field per variant; [`L1Action::validate`] requires exactly one to be present.
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::address::HexAddress;
 
 /// The `type` values this parser accepts. Anything else is refused before typed parsing.
 pub const ALLOWED_TYPES: &[&str] = &[
@@ -65,7 +70,8 @@ pub enum L1Action {
     #[serde(rename = "subAccountTransfer")]
     SubAccountTransfer(SubAccountTransferAction),
     #[serde(rename = "perpDeploy")]
-    PerpDeploy(PerpDeployAction),
+    // Boxed: by far the largest variant (clippy::large_enum_variant).
+    PerpDeploy(Box<PerpDeployAction>),
     #[serde(rename = "spotDeploy")]
     SpotDeploy(SpotDeployAction),
     #[serde(rename = "outcomeDeploy")]
@@ -91,7 +97,7 @@ pub struct OrderAction {
 #[serde(deny_unknown_fields)]
 pub struct BuilderInfo {
     /// Builder address that receives the fee.
-    pub b: String,
+    pub b: HexAddress,
     /// Fee in tenths of a basis point.
     pub f: u64,
 }
@@ -252,7 +258,7 @@ pub struct TwapCancelAction {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VaultTransferAction {
-    pub vault_address: String,
+    pub vault_address: HexAddress,
     pub is_deposit: bool,
     /// USDC with 6 decimals.
     pub usd: u64,
@@ -261,7 +267,7 @@ pub struct VaultTransferAction {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SubAccountTransferAction {
-    pub sub_account_user: String,
+    pub sub_account_user: HexAddress,
     pub is_deposit: bool,
     /// USDC with 6 decimals.
     pub usd: u64,
@@ -321,10 +327,10 @@ pub struct TokenSpec {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UserGenesis {
     pub token: u64,
-    pub user_and_wei: Vec<(String, String)>,
+    pub user_and_wei: Vec<(HexAddress, String)>,
     pub existing_token_and_wei: Vec<(u64, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blacklist_users: Option<Vec<(String, bool)>>,
+    pub blacklist_users: Option<Vec<(HexAddress, bool)>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -371,7 +377,7 @@ pub struct TokenRef {
 #[serde(deny_unknown_fields)]
 pub struct FreezeUser {
     pub token: u64,
-    pub user: String,
+    pub user: HexAddress,
     pub freeze: bool,
 }
 
@@ -448,7 +454,7 @@ pub struct PerpDexSchema {
     pub full_name: String,
     pub collateral_token: u64,
     /// `null` means the deployer.
-    pub oracle_updater: Option<String>,
+    pub oracle_updater: Option<HexAddress>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -471,7 +477,7 @@ pub struct HaltTrading {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SetFeeRecipient {
     pub dex: String,
-    pub fee_recipient: String,
+    pub fee_recipient: HexAddress,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -486,7 +492,7 @@ pub struct PerpSetSubDeployers {
 #[serde(deny_unknown_fields)]
 pub struct SubDeployer {
     pub variant: String,
-    pub user: String,
+    pub user: HexAddress,
     pub allowed: bool,
 }
 

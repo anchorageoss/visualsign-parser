@@ -234,7 +234,7 @@ fn schema_fields(schema: &Option<PerpDexSchema>) -> R<Fields> {
             text("Collateral Token", &asset(s.collateral_token))?,
             text(
                 "Oracle Updater",
-                s.oracle_updater.as_deref().unwrap_or("deployer"),
+                s.oracle_updater.as_ref().map_or("deployer", |a| a.as_str()),
             )?,
         ],
     })
@@ -275,7 +275,7 @@ fn action_fields(action: &L1Action) -> R<Fields> {
                 ));
             }
             if let Some(b) = &a.builder {
-                f.push(address("Builder", &b.b)?);
+                f.push(address("Builder", b.b.as_str())?);
                 f.push(text(
                     "Builder Fee",
                     &format!("{} (tenths of a basis point)", b.f),
@@ -367,7 +367,7 @@ fn action_fields(action: &L1Action) -> R<Fields> {
                 "Direction",
                 if v.is_deposit { "Deposit" } else { "Withdraw" },
             )?);
-            f.push(address("Vault", &v.vault_address)?);
+            f.push(address("Vault", v.vault_address.as_str())?);
             f.push(text("Amount (USDC)", &usd6(i128::from(v.usd)))?);
         }
         L1Action::SubAccountTransfer(s) => {
@@ -379,7 +379,7 @@ fn action_fields(action: &L1Action) -> R<Fields> {
                     "Withdraw from subaccount"
                 },
             )?);
-            f.push(address("Subaccount", &s.sub_account_user)?);
+            f.push(address("Subaccount", s.sub_account_user.as_str())?);
             f.push(text("Amount (USDC)", &usd6(i128::from(s.usd)))?);
         }
         L1Action::Noop(_) => {}
@@ -411,7 +411,12 @@ fn spot_deploy_fields(s: &SpotDeployAction, f: &mut Fields) -> R<()> {
     } else if let Some(g) = &s.user_genesis {
         f.push(text("Operation", "User Genesis")?);
         f.push(text("Token", &asset(g.token))?);
-        f.push(pairs("User Allocations (wei)", &g.user_and_wei)?);
+        let allocations: Vec<(String, String)> = g
+            .user_and_wei
+            .iter()
+            .map(|(u, w)| (u.to_string(), w.clone()))
+            .collect();
+        f.push(pairs("User Allocations (wei)", &allocations)?);
         let existing: Vec<(String, String)> = g
             .existing_token_and_wei
             .iter()
@@ -421,7 +426,7 @@ fn spot_deploy_fields(s: &SpotDeployAction, f: &mut Fields) -> R<()> {
         if let Some(b) = &g.blacklist_users {
             let list: Vec<(String, String)> = b
                 .iter()
-                .map(|(u, bl)| (u.clone(), yes_no(*bl).to_string()))
+                .map(|(u, bl)| (u.to_string(), yes_no(*bl).to_string()))
                 .collect();
             f.push(pairs("Blacklist Users", &list)?);
         }
@@ -462,7 +467,7 @@ fn spot_deploy_fields(s: &SpotDeployAction, f: &mut Fields) -> R<()> {
             },
         )?);
         f.push(text("Token", &asset(u.token))?);
-        f.push(address("User", &u.user)?);
+        f.push(address("User", u.user.as_str())?);
     } else if let Some(t) = &s.revoke_freeze_privilege {
         f.push(text("Operation", "Revoke Freeze Privilege")?);
         f.push(text("Token", &asset(t.token))?);
@@ -543,7 +548,7 @@ fn perp_deploy_fields(p: &PerpDeployAction, f: &mut Fields) -> R<()> {
     } else if let Some(r) = &p.set_fee_recipient {
         f.push(text("Operation", "Set Fee Recipient")?);
         f.push(text("DEX", &r.dex)?);
-        f.push(address("Fee Recipient", &r.fee_recipient)?);
+        f.push(address("Fee Recipient", r.fee_recipient.as_str())?);
     } else if let Some(c) = &p.set_open_interest_caps {
         f.push(text("Operation", "Set Open Interest Caps")?);
         let list: Vec<(String, String)> = c
@@ -613,11 +618,17 @@ fn outcome_deploy_fields(o: &OutcomeDeployAction, f: &mut Fields) -> R<()> {
 
 // ---------------------------------------------------------------- user-signed
 
-fn user_label(name: &str) -> &'static str {
+/// `mainnet` comes from the signed `hyperliquidChain`. `signatureChainId` is not used:
+/// it is the chain of the signing wallet (the SDK uses Arbitrum Sepolia's for both
+/// networks), not where funds go.
+fn user_label(name: &str, mainnet: bool) -> &'static str {
     match name {
         "ApproveAgent" => "Approve API Wallet (Agent)",
         "TokenDelegate" => "Stake Delegation",
-        "Withdraw" => "Withdraw to Arbitrum",
+        // The Hyperliquid bridge pays out on Arbitrum One from mainnet and on
+        // Arbitrum Sepolia from testnet.
+        "Withdraw" if mainnet => "Withdraw to Arbitrum One",
+        "Withdraw" => "Withdraw to Arbitrum Sepolia (testnet)",
         "UsdSend" => "Send USDC",
         "SpotSend" => "Send Spot Token",
         "SendAsset" => "Send Asset",
@@ -654,17 +665,19 @@ fn field_label(name: &str) -> &'static str {
 fn is_agent_revoke(req: &UserSignedRequest) -> bool {
     req.spec_name == "ApproveAgent"
         && req.fields.iter().any(|(name, value)| {
-            *name == "agentAddress"
-                && matches!(value, FieldValue::Address(a) if a[2..].bytes().all(|b| b == b'0'))
+            *name == "agentAddress" && matches!(value, FieldValue::Address(a) if a.is_zero())
         })
 }
 
 pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<SignablePayload> {
     let revoke = is_agent_revoke(req);
+    let mainnet = req.fields.iter().any(|(name, value)| {
+        *name == "hyperliquidChain" && matches!(value, FieldValue::Str(c) if c == "Mainnet")
+    });
     let label = if revoke {
         "Revoke API Wallet (Agent)"
     } else {
-        user_label(req.spec_name)
+        user_label(req.spec_name, mainnet)
     };
     let mut fields: Fields = Vec::new();
     for (name, value) in &req.fields {
@@ -677,7 +690,7 @@ pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<
         }
         let shown = field_label(name);
         match value {
-            FieldValue::Address(a) => fields.push(address(shown, a)?),
+            FieldValue::Address(a) => fields.push(address(shown, a.as_str())?),
             FieldValue::Str(s) if *name == "sourceDex" || *name == "destinationDex" => {
                 fields.push(text(
                     shown,
@@ -725,6 +738,16 @@ pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn withdraw_label_names_the_bridge_chain_for_the_network() {
+        assert_eq!(user_label("Withdraw", true), "Withdraw to Arbitrum One");
+        assert_eq!(
+            user_label("Withdraw", false),
+            "Withdraw to Arbitrum Sepolia (testnet)"
+        );
+        assert_eq!(user_label("UsdSend", false), "Send USDC");
+    }
 
     #[test]
     fn trading_asset_labels_the_market_from_the_index_range() {

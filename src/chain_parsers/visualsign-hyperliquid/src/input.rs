@@ -19,6 +19,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use crate::address::HexAddress;
 use crate::hash;
 use crate::l1::{ALLOWED_TYPES, L1Action};
 use crate::user_signed::{self, FieldValue, UserSignedSpec};
@@ -282,7 +283,11 @@ fn parse_l1(envelope: &Envelope<'_>) -> Result<L1Request, String> {
     let vault_address = envelope
         .vault_address
         .as_deref()
-        .map(|v| parse_hex_array::<20>("vaultAddress", v))
+        .map(|v| {
+            HexAddress::parse(v)
+                .map(|a| a.address().into_array())
+                .map_err(|e| format!("Invalid vaultAddress: {e}"))
+        })
         .transpose()?;
 
     // Integers only: a float would hash as msgpack float64 and could not be shown as signed.

@@ -7,8 +7,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use serde_json::value::RawValue;
 use visualsign::vsptrait::Transaction;
 use visualsign_hyperliquid::HyperliquidTransaction;
+use visualsign_hyperliquid::hash::{action_msgpack, connection_id};
 use visualsign_hyperliquid::input::{MAX_DEPTH, MAX_INPUT_BYTES};
 
 fn vector(name: &str) -> String {
@@ -454,4 +456,109 @@ fn review_l1_duplicate_connection_id_is_refused() {
         r#""message":{"source":"a","connectionId":"0x00","#,
     );
     assert_refused(&p, "duplicate field `connectionId`");
+}
+
+/// Mutate an L1 action and re-sign it: recompute `connectionId` for the new action
+/// bytes, so the payload is refused for its content and not for a hash mismatch.
+/// Only for vectors with no vault and no expiry.
+fn mutate_and_rehash(payload: &str, from: &str, to: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Parts<'a> {
+        #[serde(borrow)]
+        action: &'a RawValue,
+        nonce: u64,
+        #[serde(borrow)]
+        #[serde(rename = "typedData")]
+        typed_data: &'a RawValue,
+    }
+    let connection_of = |p: &str| {
+        let parts: Parts<'_> = serde_json::from_str(p).unwrap();
+        let typed: serde_json::Value = serde_json::from_str(parts.typed_data.get()).unwrap();
+        let signed = typed["message"]["connectionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let packed = action_msgpack(parts.action.get()).unwrap();
+        let computed = format!(
+            "0x{}",
+            hex::encode(connection_id(&packed, parts.nonce, None, None))
+        );
+        (signed, computed)
+    };
+    let (signed, computed) = connection_of(payload);
+    assert_eq!(signed, computed, "control vector must be validly hashed");
+    let mutated = mutate(payload, from, to);
+    let (_, recomputed) = connection_of(&mutated);
+    mutate(&mutated, &signed, &recomputed)
+}
+
+const VAULT: &str = "0x1719884eb866cb12b2287399b15f7db5e7d775ea";
+const SUB_ACCOUNT: &str = "0x4b2c5a9a8f0e1d3c6b7a8f9e0d1c2b3a4f5e6d7c";
+
+/// Malformed forms of `addr`, each with the reason the parser must give.
+fn malformed(addr: &str) -> Vec<(String, &'static str)> {
+    vec![
+        (addr[2..].to_string(), "must start with 0x"),
+        (format!("0X{}", &addr[2..]), "must start with 0x"),
+        (format!(" {addr}"), "must start with 0x"),
+        (format!("{addr} "), "exactly 40 hex digits"),
+        (addr[..41].to_string(), "exactly 40 hex digits"),
+        (format!("{addr}00"), "exactly 40 hex digits"),
+        (format!("{}g", &addr[..41]), "exactly 40 hex digits"),
+    ]
+}
+
+#[test]
+fn review_rehash_control_is_accepted() {
+    // A no-op mutation through the rehash helper still parses, so the refusals below
+    // are about the address and not about the helper.
+    let p = mutate_and_rehash(
+        &vector("l1_vault_transfer"),
+        r#""usd":5000000"#,
+        r#""usd":5000001"#,
+    );
+    HyperliquidTransaction::from_string(&p).unwrap();
+}
+
+#[test]
+fn review_l1_vault_transfer_bad_address_is_refused_even_with_a_valid_hash() {
+    for (bad, needle) in malformed(VAULT) {
+        let p = mutate_and_rehash(
+            &vector("l1_vault_transfer"),
+            &format!(r#""vaultAddress":"{VAULT}""#),
+            &format!(r#""vaultAddress":"{bad}""#),
+        );
+        assert_refused(&p, needle);
+    }
+}
+
+#[test]
+fn review_l1_sub_account_bad_address_is_refused_even_with_a_valid_hash() {
+    for (bad, needle) in malformed(SUB_ACCOUNT) {
+        let p = mutate_and_rehash(
+            &vector("l1_sub_account_transfer"),
+            &format!(r#""subAccountUser":"{SUB_ACCOUNT}""#),
+            &format!(r#""subAccountUser":"{bad}""#),
+        );
+        assert_refused(&p, needle);
+    }
+}
+
+#[test]
+fn review_user_signed_bad_destination_is_refused() {
+    let dest = "0x5e9ee1089755c3435139848e47e6635505d5a13a";
+    for name in ["user_withdraw", "user_usd_send"] {
+        for (bad, needle) in malformed(dest) {
+            let p = mutate(
+                &vector(name),
+                &format!(r#""destination":"{dest}""#),
+                &format!(r#""destination":"{bad}""#),
+            );
+            let err = refused(&p);
+            assert!(
+                err.contains("field 'destination'") && err.contains(needle),
+                "{name} {bad:?}: {err}"
+            );
+        }
+    }
 }
