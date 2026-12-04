@@ -224,7 +224,7 @@ define_networks! {
     },
     pharos {
         MAINNET = 1672 => "Pharos", "PROS",
-        TESTNET = 688689 => "Pharos Testnet", "PHRS",
+        TESTNET = 688689 => "Pharos Testnet", "PROS",
     },
     citrea {
         MAINNET = 4114 => "Citrea", "cBTC",
@@ -514,7 +514,7 @@ mod tests {
             id::pharos::TESTNET,
             "PHAROS_TESTNET",
             "Pharos Testnet",
-            "PHRS",
+            "PROS",
         ),
         (id::citrea::MAINNET, "CITREA_MAINNET", "Citrea", "cBTC"),
         (
