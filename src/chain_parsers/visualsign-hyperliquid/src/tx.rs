@@ -9,6 +9,24 @@ use crate::input::{self, L1Request, Request, UserSignedRequest};
 use crate::render;
 
 /// A verified Hyperliquid signing request.
+///
+/// Invariant: every value went through [`Transaction::from_string`] (that is,
+/// [`input::parse`]), so the converter can render it without checking again and
+/// label the connection ID as verified. The variants are public, but their
+/// payloads, [`L1Request`] and [`UserSignedRequest`], have private fields and only
+/// read accessors: code outside this crate can neither build one nor change one
+/// after verification.
+///
+/// ```compile_fail,E0616
+/// use visualsign::vsptrait::Transaction;
+/// use visualsign_hyperliquid::HyperliquidTransaction;
+///
+/// fn tamper(input: &str) {
+///     if let Ok(HyperliquidTransaction::L1(mut req)) = HyperliquidTransaction::from_string(input) {
+///         req.nonce = 0;
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub enum HyperliquidTransaction {
     /// An L1 action whose `connectionId` matched the action bytes.
