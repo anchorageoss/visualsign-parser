@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use alloy_dyn_abi::{DynSolType, DynSolValue};
+use alloy_dyn_abi::{DynSolType, DynSolValue, Specifier};
 use alloy_json_abi::{Function, JsonAbi};
 
 use visualsign::{
@@ -130,7 +130,8 @@ impl AbiDecoder {
                 .inputs
                 .iter()
                 .map(|input| {
-                    DynSolType::parse(&input.ty)
+                    input
+                        .resolve()
                         .map_err(|e| format!("Failed to parse type '{}': {}", input.ty, e))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -180,8 +181,7 @@ impl AbiDecoder {
         }
 
         // Build function signature
-        let param_types: Vec<&str> = function.inputs.iter().map(|i| i.ty.as_str()).collect();
-        let signature = format!("{}({})", function.name, param_types.join(","));
+        let signature = function.signature();
 
         let title = SignablePayloadFieldTextV2 {
             text: function.name.clone(),
@@ -215,7 +215,7 @@ impl AbiDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::U256;
+    use alloy_primitives::{Address, U256};
 
     const SIMPLE_ABI: &str = r#"[
         {
@@ -348,6 +348,96 @@ mod tests {
         let labels: Vec<&str> = fields.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, ["commands", "inputs", "deadline"]);
         assert_eq!(fields[2].1, "1791295820");
+    }
+
+    fn visualize_text_fields(
+        abi_json: &str,
+        args: &[DynSolValue],
+    ) -> (String, Vec<(String, String)>) {
+        let abi: JsonAbi = serde_json::from_str(abi_json).unwrap();
+        let function = abi.functions().next().unwrap().clone();
+        let mut calldata = function.selector().to_vec();
+        calldata.extend(DynSolValue::Tuple(args.to_vec()).abi_encode_params());
+
+        let field = AbiDecoder::new(Arc::new(abi))
+            .visualize(&calldata, 1, None)
+            .expect("Visualize failed");
+        let SignablePayloadField::PreviewLayout { preview_layout, .. } = field else {
+            panic!("Expected PreviewLayout");
+        };
+        let subtitle = preview_layout.subtitle.unwrap().text;
+        let fields = preview_layout
+            .expanded
+            .unwrap()
+            .fields
+            .into_iter()
+            .map(|f| match f.signable_payload_field {
+                SignablePayloadField::TextV2 { common, text_v2 } => (common.label, text_v2.text),
+                other => panic!("Unexpected field {other:?}"),
+            })
+            .collect();
+        (subtitle, fields)
+    }
+
+    fn send_param_value() -> DynSolValue {
+        DynSolValue::Tuple(vec![
+            DynSolValue::Uint(U256::from(30101u32), 32),
+            DynSolValue::Address(Address::repeat_byte(0x11)),
+            DynSolValue::Uint(U256::from(1_000_000u64), 256),
+        ])
+    }
+
+    #[test]
+    fn decodes_struct_param_with_field_names() {
+        const ABI: &str = r#"[{"type":"function","name":"send","stateMutability":"payable","outputs":[],
+            "inputs":[{"name":"_sendParam","type":"tuple","internalType":"struct SendParam","components":[
+                {"name":"dstEid","type":"uint32","internalType":"uint32"},
+                {"name":"to","type":"address","internalType":"address"},
+                {"name":"amountLD","type":"uint256","internalType":"uint256"}]},
+                {"name":"refundAddress","type":"address","internalType":"address"}]}]"#;
+        let (subtitle, fields) = visualize_text_fields(
+            ABI,
+            &[
+                send_param_value(),
+                DynSolValue::Address(Address::repeat_byte(0x22)),
+            ],
+        );
+        assert_eq!(subtitle, "send((uint32,address,uint256),address)");
+        assert_eq!(
+            fields,
+            [
+                (
+                    "_sendParam".to_string(),
+                    format!(
+                        "SendParam(dstEid: 30101, to: {:?}, amountLD: 1000000)",
+                        Address::repeat_byte(0x11)
+                    )
+                ),
+                (
+                    "refundAddress".to_string(),
+                    format!("{:?}", Address::repeat_byte(0x22))
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_tuple_array_without_internal_type() {
+        const ABI: &str = r#"[{"type":"function","name":"batch","stateMutability":"nonpayable","outputs":[],
+            "inputs":[{"name":"items","type":"tuple[]","components":[
+                {"name":"dstEid","type":"uint32"},
+                {"name":"to","type":"address"},
+                {"name":"amountLD","type":"uint256"}]}]}]"#;
+        let (subtitle, fields) = visualize_text_fields(
+            ABI,
+            &[DynSolValue::Array(vec![
+                send_param_value(),
+                send_param_value(),
+            ])],
+        );
+        assert_eq!(subtitle, "batch((uint32,address,uint256)[])");
+        let one = format!("(30101, {:?}, 1000000)", Address::repeat_byte(0x11));
+        assert_eq!(fields, [("items".to_string(), format!("[{one}, {one}]"))]);
     }
 
     #[test]
