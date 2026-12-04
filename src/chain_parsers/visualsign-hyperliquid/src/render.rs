@@ -88,11 +88,11 @@ fn finish(title: String, fields: Fields, payload_type: &str) -> SignablePayload 
 
 pub fn l1_payload(req: &L1Request, title: Option<String>) -> R<SignablePayload> {
     let mut fields: Fields = vec![
-        text("Network", if req.mainnet { "Mainnet" } else { "Testnet" })?,
-        text("Action", action_label(&req.action))?,
+        text("Network", if req.mainnet() { "Mainnet" } else { "Testnet" })?,
+        text("Action", action_label(req.action()))?,
     ];
-    fields.extend(action_fields(&req.action)?);
-    fields.push(match &req.vault_address {
+    fields.extend(action_fields(req.action())?);
+    fields.push(match req.vault_address() {
         Some(vault) => address(
             "Acting For (Vault / Subaccount)",
             &format!("0x{}", hex_lower(vault)),
@@ -102,10 +102,10 @@ pub fn l1_payload(req: &L1Request, title: Option<String>) -> R<SignablePayload> 
             "None (signer's own account)",
         )?,
     });
-    fields.push(text("Nonce", &timestamp(req.nonce))?);
+    fields.push(text("Nonce", &timestamp(req.nonce()))?);
     fields.push(text(
         "Expires After",
-        &req.expires_after
+        &req.expires_after()
             .map(timestamp)
             .unwrap_or_else(|| "Not set".to_string()),
     )?);
@@ -113,10 +113,10 @@ pub fn l1_payload(req: &L1Request, title: Option<String>) -> R<SignablePayload> 
         "Connection ID",
         &format!(
             "0x{} (verified against the action)",
-            hex_lower(&req.connection_id)
+            hex_lower(req.connection_id())
         ),
     )?);
-    let title = title.unwrap_or_else(|| format!("Hyperliquid: {}", action_label(&req.action)));
+    let title = title.unwrap_or_else(|| format!("Hyperliquid: {}", action_label(req.action())));
     Ok(finish(title, fields, "HyperliquidL1Action"))
 }
 
@@ -663,24 +663,24 @@ fn field_label(name: &str) -> &'static str {
 
 /// Approving the zero address removes the agent: Hyperliquid's "Remove API Wallet".
 fn is_agent_revoke(req: &UserSignedRequest) -> bool {
-    req.spec_name == "ApproveAgent"
-        && req.fields.iter().any(|(name, value)| {
+    req.spec_name() == "ApproveAgent"
+        && req.fields().iter().any(|(name, value)| {
             *name == "agentAddress" && matches!(value, FieldValue::Address(a) if a.is_zero())
         })
 }
 
 pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<SignablePayload> {
     let revoke = is_agent_revoke(req);
-    let mainnet = req.fields.iter().any(|(name, value)| {
+    let mainnet = req.fields().iter().any(|(name, value)| {
         *name == "hyperliquidChain" && matches!(value, FieldValue::Str(c) if c == "Mainnet")
     });
     let label = if revoke {
         "Revoke API Wallet (Agent)"
     } else {
-        user_label(req.spec_name, mainnet)
+        user_label(req.spec_name(), mainnet)
     };
     let mut fields: Fields = Vec::new();
-    for (name, value) in &req.fields {
+    for (name, value) in req.fields() {
         if *name == "hyperliquidChain" {
             if let FieldValue::Str(chain) = value {
                 fields.push(text("Network", chain)?);
@@ -713,7 +713,7 @@ pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<
             FieldValue::U64(n) => fields.push(text(shown, &n.to_string())?),
             FieldValue::Bool(b) => fields.push(text(shown, yes_no(*b))?),
         }
-        if req.spec_name == "ApproveAgent"
+        if req.spec_name() == "ApproveAgent"
             && !revoke
             && *name == "agentName"
             && let FieldValue::Str(agent_name) = value
@@ -730,7 +730,7 @@ pub fn user_signed_payload(req: &UserSignedRequest, title: Option<String>) -> R<
             });
         }
     }
-    fields.push(text("Signature Chain ID", &req.chain_id.to_string())?);
+    fields.push(text("Signature Chain ID", &req.chain_id().to_string())?);
     let title = title.unwrap_or_else(|| format!("Hyperliquid: {label}"));
     Ok(finish(title, fields, "HyperliquidUserSignedAction"))
 }

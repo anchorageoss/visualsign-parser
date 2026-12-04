@@ -42,24 +42,113 @@ pub const EIP712_DOMAIN_FIELDS: &[(&str, &str)] = &[
 pub const AGENT_FIELDS: &[(&str, &str)] = &[("source", "string"), ("connectionId", "bytes32")];
 
 /// A verified L1 action.
+///
+/// Invariant: a value of this type exists only if [`parse`] accepted it, so
+/// `connection_id` is the hash of exactly this action, nonce, vault and expiry.
+/// The fields are private and only readable, so code outside this module can
+/// neither build one nor change one after verification.
+///
+/// ```compile_fail,E0616
+/// use visualsign_hyperliquid::input::{Request, parse};
+///
+/// fn tamper(input: &str) {
+///     if let Ok(Request::L1(mut req)) = parse(input) {
+///         req.nonce = 0;
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct L1Request {
-    pub mainnet: bool,
-    pub action: L1Action,
+    mainnet: bool,
+    action: L1Action,
+    action_type: String,
+    nonce: u64,
+    vault_address: Option<[u8; 20]>,
+    expires_after: Option<u64>,
+    connection_id: [u8; 32],
+}
+
+impl L1Request {
+    /// Whether the signed `source` is mainnet (`a`) rather than testnet (`b`).
+    #[must_use]
+    pub fn mainnet(&self) -> bool {
+        self.mainnet
+    }
+
+    /// The action whose bytes `connection_id` commits to.
+    #[must_use]
+    pub fn action(&self) -> &L1Action {
+        &self.action
+    }
+
     /// `type` of the action, as received.
-    pub action_type: String,
-    pub nonce: u64,
-    pub vault_address: Option<[u8; 20]>,
-    pub expires_after: Option<u64>,
-    pub connection_id: [u8; 32],
+    #[must_use]
+    pub fn action_type(&self) -> &str {
+        &self.action_type
+    }
+
+    /// The nonce covered by `connection_id`.
+    #[must_use]
+    pub fn nonce(&self) -> u64 {
+        self.nonce
+    }
+
+    /// The vault address covered by `connection_id`, if any.
+    #[must_use]
+    pub fn vault_address(&self) -> Option<&[u8; 20]> {
+        self.vault_address.as_ref()
+    }
+
+    /// The expiry covered by `connection_id`, if any.
+    #[must_use]
+    pub fn expires_after(&self) -> Option<u64> {
+        self.expires_after
+    }
+
+    /// The signed `connectionId`, equal to the hash recomputed from the fields above.
+    #[must_use]
+    pub fn connection_id(&self) -> &[u8; 32] {
+        &self.connection_id
+    }
 }
 
 /// A checked user-signed action.
+///
+/// Invariant: a value of this type exists only if [`parse`] accepted it, so the
+/// domain and types were pinned and every field was checked against its spec.
+/// The fields are private and only readable, so code outside this module can
+/// neither build one nor change one after the checks.
+///
+/// ```compile_fail,E0451
+/// use visualsign_hyperliquid::input::UserSignedRequest;
+///
+/// let forged = UserSignedRequest { spec_name: "UsdSend", chain_id: 1, fields: Vec::new() };
+/// ```
 #[derive(Debug, Clone)]
 pub struct UserSignedRequest {
-    pub spec_name: &'static str,
-    pub chain_id: u64,
-    pub fields: Vec<(&'static str, FieldValue)>,
+    spec_name: &'static str,
+    chain_id: u64,
+    fields: Vec<(&'static str, FieldValue)>,
+}
+
+impl UserSignedRequest {
+    /// Name of the pinned spec the typed data matched.
+    #[must_use]
+    pub fn spec_name(&self) -> &'static str {
+        self.spec_name
+    }
+
+    /// The domain `chainId` the signature is bound to.
+    #[must_use]
+    pub fn chain_id(&self) -> u64 {
+        self.chain_id
+    }
+
+    /// The checked message fields, in the spec's order.
+    #[must_use]
+    pub fn fields(&self) -> &[(&'static str, FieldValue)] {
+        &self.fields
+    }
 }
 
 #[derive(Deserialize)]
@@ -143,6 +232,8 @@ struct AgentMessage {
 }
 
 /// A parsed and verified input.
+///
+/// The variants are public, but their payloads can only come from [`parse`].
 #[derive(Debug, Clone)]
 pub enum Request {
     L1(Box<L1Request>),
