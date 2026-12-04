@@ -6,7 +6,8 @@
 //! address alone. Both contracts are deployed from a presigned keyless
 //! transaction, so the address pins the code on every chain that has them.
 
-use alloy_primitives::{Address, U256, address, utils::format_units};
+use crate::fmt::format_ether;
+use alloy_primitives::{Address, address};
 use visualsign::SignablePayloadField;
 use visualsign::field_builders::{
     create_amount_field, create_number_field, create_preview_layout, create_text_field,
@@ -40,15 +41,6 @@ fn pubkey_hex(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-fn gwei_to_eth(gwei: u64) -> Option<String> {
-    let eth = format_units(U256::from(gwei), 9).ok()?;
-    Some(if eth.contains('.') {
-        eth.trim_end_matches('0').trim_end_matches('.').to_string()
-    } else {
-        eth
-    })
-}
-
 fn visualize_withdrawal(input: &[u8]) -> Option<SignablePayloadField> {
     let (pubkey, amount) = input.split_at(PUBKEY_LEN);
     let pubkey = pubkey_hex(pubkey);
@@ -65,7 +57,7 @@ fn visualize_withdrawal(input: &[u8]) -> Option<SignablePayloadField> {
             format!("Full exit of validator {pubkey}"),
         )
     } else {
-        let eth = gwei_to_eth(gwei)?;
+        let eth = format_ether(u128::from(gwei) * 1_000_000_000);
         fields.push(create_text_field("Request", "Partial withdrawal").ok()?);
         fields.push(create_amount_field("Amount", &eth, "ETH").ok()?);
         fields.push(create_number_field("Amount (gwei)", &gwei.to_string(), "gwei").ok()?);
