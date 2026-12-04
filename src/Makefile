@@ -152,7 +152,7 @@ lint: fmt-check lint-shell
 
 # Library crates that must build for Apple Silicon (iOS device) with no
 # C/C++/asm in the dependency tree. Add a chain here once its crate passes.
-APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified
+APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified visualsign-hyperliquid
 
 .PHONY: apple-silicon-check
 apple-silicon-check:
