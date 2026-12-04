@@ -6,6 +6,7 @@
 /src/visualsign/ @prasanna-anchorage @pepe-anchor
 /src/chain_parsers/visualsign-ethereum/ @prasanna-anchorage @pepe-anchor
 /src/chain_parsers/visualsign-hyperliquid/ @prasanna-anchorage @pepe-anchor
+/src/tools/hyperliquid-drift/ @prasanna-anchorage @pepe-anchor
 /src/chain_parsers/visualsign-solana/ @nathan-margosian-anchor @rituparna-mandal-anchor @keegan-rhodes-anchor @eric-cherba-anchor @prasanna-anchorage
 /src/chain_parsers/visualsign-near/ @shahan-khatchadourian-anchorage @prasanna-anchorage @zmanian
 /src/chain_parsers/visualsign-zcash/ @prasanna-anchorage @zmanian
