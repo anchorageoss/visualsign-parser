@@ -76,7 +76,7 @@ Full source code available at:
 
 ## Chain support
 
-The parser recognizes a broad set of `network_id` values (Ethereum mainnet and testnets, BSC, Polygon, Avalanche, Gnosis, Celo, Fantom, Optimism, Arbitrum, Base, Blast, Mantle, World Chain, zkSync Era, Linea, Scroll, Zora, Unichain, and their testnet variants where applicable). The authoritative list is defined by `network_id_to_chain_id` in [`networks.rs`](https://github.com/anchorageoss/visualsign-parser/blob/main/src/chain_parsers/visualsign-ethereum/src/networks.rs).
+The parser recognizes a broad set of `network_id` values (Ethereum mainnet and testnets including Hoodi, BSC, Polygon, Avalanche, Gnosis, Celo, Fantom, Optimism, Arbitrum, Base, Blast, Mantle, World Chain, zkSync Era, Linea, Scroll, Zora, Unichain, Shape, Morph, MegaETH, Robinhood Chain, Ink, BOB, Doma, Gensyn, XDC, Monad, Camp, Stable, HyperEVM, Sei, Vana, Pharos, Citrea, Arc, Plasma, Mezo, ADI Chain, Etherlink, Plume, and their testnet variants where applicable). The authoritative list is defined by `network_id_to_chain_id` in [`networks.rs`](https://github.com/anchorageoss/visualsign-parser/blob/main/src/chain_parsers/visualsign-ethereum/src/networks.rs).
 
 Of those, the **built-in token metadata** ships only for five chains:
 
@@ -86,7 +86,7 @@ Of those, the **built-in token metadata** ships only for five chains:
 - `OPTIMISM_MAINNET` (chain ID 10)
 - `BASE_MAINNET` (chain ID 8453)
 
-On other recognized chains, the parser still labels the network and decodes calldata; token symbol and decimal resolution is limited to the built-in registry (wallet-supplied token metadata via `chain_metadata` is not yet supported). Pass the actual `network_id` for the chain you're parsing; the metadata value overrides the transaction's embedded chain ID, so reusing an unrelated `network_id` will mislabel the network and may affect protocol address matching.
+On other recognized chains, the parser still labels the network and decodes calldata; token symbol and decimal resolution is limited to the built-in registry (wallet-supplied token metadata via `chain_metadata` is not yet supported). The transaction's embedded chain ID decides the network. A `network_id` in metadata is only a cross-check: if it resolves to a different chain, the parser refuses to produce a payload, so omit it or pass the actual one.
 
 ## Example outputs
 
