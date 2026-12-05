@@ -4,7 +4,7 @@ mod config;
 
 use crate::core::{
     InstructionView, InstructionVisualizer, SolanaIntegrationConfig, VisualizerContext,
-    VisualizerKind,
+    VisualizerKind, remaining_account_label,
 };
 use config::DflowAggregatorConfig;
 use solana_parser::{
@@ -183,10 +183,7 @@ fn build_parsed_fields(
     }
 
     for (index, pubkey) in instruction.extra_accounts.iter().enumerate() {
-        expanded_fields.push(create_text_field(
-            &format!("Remaining Account {}", index + 1),
-            pubkey,
-        )?);
+        expanded_fields.push(create_text_field(&remaining_account_label(index), pubkey)?);
     }
 
     for (key, value) in &parsed.program_call_args {
