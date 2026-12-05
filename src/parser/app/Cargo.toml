@@ -48,6 +48,11 @@ cosmos = ["dep:visualsign-cosmos"]
 ethereum = ["dep:visualsign-ethereum"]
 near = ["dep:visualsign-near"]
 solana = ["dep:visualsign-solana"]
+# NEAR Intents carried in a Solana message. Opt-in, not in `default`: it links
+# visualsign-intents into the Solana path (near-sdk, near-crypto,
+# secp256k1-sys). Without it, such a message is refused, not shown as text.
+# NEAR's own intents rendering is part of `near` and unaffected.
+solana-intents = ["solana", "visualsign-solana/intents"]
 sui = ["dep:visualsign-sui"]
 tron = ["dep:visualsign-tron"]
 unspecified = ["dep:visualsign-unspecified"]
@@ -64,3 +69,11 @@ vsock = ["tvc-attestation/enclave"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "parse_stages"
+harness = false
+required-features = ["ethereum", "solana"]

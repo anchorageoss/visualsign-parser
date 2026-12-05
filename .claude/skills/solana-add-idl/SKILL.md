@@ -134,9 +134,14 @@ anchor idl fetch {PROGRAM_ID} --provider.cluster mainnet
 ### Option B: Docker container
 ```bash
 docker images -q anchor-cli | grep -q . || \
-  docker build -t anchor-cli -f images/anchor-cli/Containerfile .
-docker run --rm anchor-cli idl fetch {PROGRAM_ID} --provider.cluster mainnet
+  docker build --platform linux/amd64 -t anchor-cli -f images/anchor-cli/Containerfile images/anchor-cli
+docker run --rm --platform linux/amd64 anchor-cli idl fetch {PROGRAM_ID} --provider.cluster mainnet
 ```
+
+The image ships the pinned Anchor release binary (see `.github/anchor.env`);
+no source build and no Solana CLI are involved. Upstream ships only an x86_64
+Linux binary, so the image is `linux/amd64`; on arm64 hosts (Apple silicon)
+the `--platform` flags run it under emulation.
 
 ### Option C: User-provided
 If both fail, ask the user for the IDL (file path, URL, or pasted JSON).
@@ -370,7 +375,9 @@ Compare mode (above) regenerates with Sonnet and Opus into separate scratch dirs
 
 ## Step 8: What's next — semantic refinement (optional, follow-up)
 
-Your preset compiles, registers, and survives a roundtrip. A wallet user signing one of these transactions will, however, see raw arg names and integer values, not a recognizable summary. The skill's scope ends here. To make the preset wallet-readable, three options:
+Your preset compiles, registers, and survives a roundtrip. A wallet user signing one of these transactions will, however, see raw arg names and integer values, not a recognizable summary. The skill's scope ends here.
+
+If the program's user actions match a family catalogued in the `solana-add-preset` skill (today: receipt tokens -- vaults, backed tokens, liquid staking with a request/claim exit), use that skill instead: the preset becomes a profile on a shared renderer. Otherwise, to make the preset wallet-readable, three options:
 
 1. **Ship as-is.** For low-traffic programs or where structural display is enough, this is acceptable — the new preset is strictly better than the `unknown_program` fallback.
 

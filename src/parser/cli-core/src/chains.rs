@@ -13,6 +13,7 @@ fn chain_string_mapping() -> BTreeMap<&'static str, Chain> {
     mapping.insert("tron", Chain::Tron);
     mapping.insert("near", Chain::Near);
     mapping.insert("cosmos", Chain::Cosmos);
+    mapping.insert("zcash", Chain::Zcash);
     mapping
 }
 
@@ -42,6 +43,12 @@ mod tests {
     fn parse_chain_maps_builtins() {
         assert_eq!(parse_chain("ethereum"), Chain::Ethereum);
         assert_eq!(parse_chain("solana"), Chain::Solana);
+        assert_eq!(parse_chain("zcash"), Chain::Zcash);
+    }
+
+    #[test]
+    fn available_chains_lists_zcash() {
+        assert!(available_chains().contains(&"zcash"));
     }
 
     #[test]
