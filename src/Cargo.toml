@@ -17,6 +17,7 @@ members = [
   "visualsign",
   "visualsign-intents",
   "chain_parsers/visualsign-bitcoin",
+  "chain_parsers/visualsign-cosmos",
   "chain_parsers/visualsign-ethereum",
   "chain_parsers/visualsign-near",
   "chain_parsers/visualsign-solana",
