@@ -48,5 +48,6 @@ Reference: [Dispatcher.sol](https://github.com/Uniswap/universal-router/blob/mai
 The command mask and the commands depend on the router version. V1.2 and V2.0 routers mask
 with `0x3f`, V2.1.1 and V2.2.0 routers with `0x7f`. `0x40` exists on V2.1.1 and V2.2.0 only.
 On V1.2 routers `0x10` to `0x14` are other commands and are shown as unknown.
+With no known router, `0x10` to `0x14` and `0x40` are shown as unknown as well.
 
 **Status:** `Custom` = human-readable, `Default` = raw hex, `-` = not implemented
