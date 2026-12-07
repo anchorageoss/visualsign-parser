@@ -24,7 +24,7 @@ PARSER_APP_CHAINS := $(sort $(patsubst visualsign-%,%,$(notdir $(wildcard chain_
 # derived from chain_parsers/* -- parser_cli only wires up chains that have a
 # ChainPlugin registered (see parser/cli/src/), which sui and unspecified
 # don't yet, so a subset is the actual rule and a literal list says so.
-PARSER_CLI_CHAINS := bitcoin ethereum near solana tron zcash
+PARSER_CLI_CHAINS := bitcoin ethereum hyperliquid near solana tron zcash
 
 .PHONY: all
 all: generated
@@ -49,6 +49,9 @@ test: build
 	@# diagnostics OFF: production payload shape (parser_app, integration, others).
 	cargo test --no-fail-fast --workspace --exclude parser_cli --all-targets
 	cargo test --no-fail-fast -p visualsign-solana --no-default-features --lib
+	@# hyperliquid is opt-in for parser_app (not in `default`), so its registry
+	@# wiring is only compiled, and tested, with the feature named explicitly.
+	cargo test --no-fail-fast -p parser_app --features hyperliquid --lib
 	@# diagnostics ON: parser_cli + lib tests gated behind the feature.
 	cargo test --no-fail-fast -p parser_cli --all-targets
 	@# Solana intents are opt-in (solana-intents); run the CLI fixtures with them.
@@ -144,11 +147,12 @@ lint: fmt-check lint-shell
 	cargo clippy -p visualsign --features diagnostics --lib -- -D warnings
 	cargo clippy -p parser_cli_core --features diagnostics --lib -- -D warnings
 	cargo clippy -p visualsign-near --features diagnostics --lib -- -D warnings
+	cargo clippy -p parser_app --features hyperliquid --all-targets -- -D warnings
 	cargo clippy -p visualsign-solana --features diagnostics --lib -- -D warnings
 
 # Library crates that must build for Apple Silicon (iOS device) with no
 # C/C++/asm in the dependency tree. Add a chain here once its crate passes.
-APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified
+APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified visualsign-hyperliquid
 
 .PHONY: apple-silicon-check
 apple-silicon-check:
