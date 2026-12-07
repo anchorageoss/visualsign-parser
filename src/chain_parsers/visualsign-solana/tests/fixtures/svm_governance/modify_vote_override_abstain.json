@@ -81,7 +81,7 @@
     "discriminator": "2a367b57ef9816ba",
     "action": "Modify vote override",
     "proposal": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
-    "vote": "Abstain",
+    "choice": "Abstain",
     "for": "0%",
     "against": "0%",
     "abstain": "100%",

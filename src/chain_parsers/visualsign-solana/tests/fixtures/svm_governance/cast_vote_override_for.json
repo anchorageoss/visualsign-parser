@@ -81,7 +81,7 @@
     "discriminator": "e1088962d69cb73e",
     "action": "Cast vote override",
     "proposal": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
-    "vote": "For",
+    "choice": "For",
     "for": "100%",
     "against": "0%",
     "abstain": "0%",

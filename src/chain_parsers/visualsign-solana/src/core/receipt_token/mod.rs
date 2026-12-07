@@ -1080,6 +1080,7 @@ mod tests {
                 ("treasury".to_string(), "unresolved(9)".to_string()),
             ]),
             accounts_complete: true,
+            accounts_match_idl: true,
         };
 
         let action = UserAction::from_parsed(&program, &instruction).unwrap();

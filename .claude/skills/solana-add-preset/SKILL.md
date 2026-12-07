@@ -76,16 +76,16 @@ Apply the decision rule to the program's user actions, not its admin instruction
 
 **Lifecycle.** The signer votes on a proposal by splitting voting power across for, against and abstain, and can change that vote while the proposal is open. The power is the signer's own records or one stake account named by an instruction argument. Covers stake-weighted validator governance with a staker override (SVM Governance).
 
-**Invariant verified.** The ballot is whole and the voting power is the signer's. The three basis-point arguments must sum to 10,000; any other total renders flagged. Where a stake account votes, the stake leaf in the instruction must name the signer as the voting wallet (else `THIRD PARTY`) and the stake account the instruction passes (else `UNVERIFIED`); the program proves the leaf on-chain. Every `fixed_accounts` entry must hold its one address; another key there means the instruction is not laid out as the bundled IDL says, and it keeps the generic view. Only a whole ballot on resolved accounts with the signer's own stake names the transaction, and only when the signer is the fee payer.
+**Invariant verified.** The ballot is whole and the voting power is the signer's. The three basis-point arguments must sum to 10,000; any other total renders flagged. Where a stake account votes, the stake leaf in the instruction must name the signer as the voting wallet (else `THIRD PARTY`) and the stake account the instruction passes (else `UNVERIFIED`); the program proves the leaf on-chain. Every `fixed_accounts` entry must hold its one address; another key there means the instruction is not laid out as the bundled IDL says, and it keeps the generic view. The generic view names accounts by the IDL only when the instruction has exactly as many accounts as the IDL lists; otherwise it shows them by position ("Account 1", ...). String arguments in the generic view are escaped with `escape_display_text`, not filtered. Only a whole ballot on resolved accounts with the signer's own stake names the transaction, and only when the signer is the fee payer.
 
-**Rows.** Proposal; Vote (the one choice holding the whole ballot, or "Split"); For, Against and Abstain as percentages; the action's account rows; Stake account and Voting stake when a stake leaf is declared. No row names the proposal's title: a vote carries only the proposal's address.
+**Rows.** Proposal; Choice (the one choice holding the whole ballot, or "Split"; not "Vote", which IDLs use for the vote record account); For, Against and Abstain as percentages; the action's account rows; Stake account and Voting stake when a stake leaf is declared. When the stake account is not the signer's, the amount row is labeled "Voting stake (third party)" or "Voting stake (unverified)", and a leaf for another stake account adds a "Stake account in proof" row with that account. No row names the proposal's title: a vote carries only the proposal's address.
 
 **Profile** (`GovernanceProgram`, one per program ID): `program_id`; `display_name`; `title_name` (substituted for `{program}` in titles); the IDL account names `signer` and `proposal`; `fixed_accounts` as (IDL account name, address); and `actions`. The renderer reads the IDL registered for `program_id` in `src/idl/builtin_programs.rs`.
 
 **Action** (`Action::new(instruction, label, title, ballot)` plus builders):
 
 - `ballot` is a `Ballot` naming the three `u64` basis-point arguments.
-- `title` never names the choice: the Vote row carries it.
+- `title` never names the choice: the Choice row carries it.
 - `.with_stake(StakeLeaf { .. })` for a vote drawn on one stake account: the struct argument, its wallet, stake-account and amount fields, the IDL account the leaf must match, and the amount's symbol and decimals.
 - `.with_account_rows(&[("Validator vote account", "spl_vote_account")])` for accounts the signer should see as address rows.
 
@@ -130,10 +130,10 @@ Required coverage for a receipt-token preset (copy the Abra tests and adapt):
 Required coverage for a governance preset (copy the `svm_governance` tests and adapt):
 
 - Every fixture: title and expected fields. Include one split ballot and one vote drawn on a stake account.
-- One typed condensed view: Program as a named address, the Proposal row, Vote and the three percentages, the account rows, the stake account verified on the real sample, Voting stake as `amount_v2` with the symbol.
-- A leaf naming another voting wallet badged `THIRD PARTY`; a leaf for another stake account, or a stake account in a lookup table, badged `UNVERIFIED`; a proposal or account row in a lookup table badged `UNVERIFIED`.
+- One typed condensed view: Program as a named address, the Proposal row, Choice and the three percentages, the account rows, the stake account verified on the real sample, Voting stake as `amount_v2` with the symbol.
+- A leaf naming another voting wallet badged `THIRD PARTY`; a leaf for another stake account, or a stake account in a lookup table, badged `UNVERIFIED`, with the leaf's account and the qualified Voting stake label; a proposal or account row in a lookup table badged `UNVERIFIED`.
 - A split that does not total 100% renders flagged, with each part still shown.
-- Another key in a fixed account, one account more than the IDL lists before a fixed account, and fewer accounts than the IDL lists each keep the generic view.
+- Another key in a fixed account, one account more than the IDL lists before a fixed account, and fewer accounts than the IDL lists each keep the generic view; the last two show accounts by position.
 - Out-of-scope instructions keep the generic view.
 - Summary: every vote signed by its fee payer proposes its title; the real transaction shape (nonce advance, compute budget, vote) keeps it; another wallet's stake, a split that is not whole, an account in a lookup table, a relayed transaction and two votes in one transaction keep the default title.
 - Intermediate output: `registered_source == Preset` and the instruction name decodes.

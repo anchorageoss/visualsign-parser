@@ -333,7 +333,7 @@ pub fn assert_no_summary(payload: &SignablePayload, default_title: &str) {
         "Burn",
         "Pay",
         "Proposal",
-        "Vote",
+        "Choice",
         "Stake account",
     ] {
         assert!(

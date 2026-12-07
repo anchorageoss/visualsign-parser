@@ -40,7 +40,7 @@ pub(crate) struct Action {
     pub instruction: &'static str,
     /// Action row text, e.g. "Cast vote".
     pub label: &'static str,
-    /// Title template; `{program}` is substituted. Names no choice: the Vote row carries it.
+    /// Title template; `{program}` is substituted. Names no choice: the Choice row carries it.
     pub title: &'static str,
     pub ballot: Ballot,
     /// Set when the vote draws on one stake account named by an instruction argument.
@@ -178,7 +178,8 @@ impl Split {
             == Some(WHOLE_BALLOT_BP)
     }
 
-    /// The Vote row: the one choice holding the whole ballot, or "Split".
+    /// The Choice row: the one choice holding the whole ballot, or "Split". Not "Vote",
+    /// which IDLs use for the vote record account.
     fn headline(&self) -> &'static str {
         if !self.is_whole() {
             return "Invalid: the split does not total 100%";
@@ -193,7 +194,7 @@ impl Split {
 
     fn fields(&self) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
         Ok(vec![
-            create_text_field("Vote", self.headline())?,
+            create_text_field("Choice", self.headline())?,
             create_text_field("For", &percent(self.for_bp))?,
             create_text_field("Against", &percent(self.against_bp))?,
             create_text_field("Abstain", &percent(self.abstain_bp))?,
@@ -218,6 +219,8 @@ enum StakeOwnership {
 
 struct Stake {
     account: String,
+    /// The stake account the leaf names: `amount` is its stake.
+    leaf_account: String,
     ownership: StakeOwnership,
     amount: u64,
     leaf: StakeLeaf,
@@ -245,33 +248,52 @@ impl Stake {
         };
         Some(Self {
             account,
+            leaf_account: leaf_account.to_string(),
             ownership,
             amount,
             leaf,
         })
     }
 
+    /// An amount row has no badge, so its label carries the stake account's badge.
     fn fields(&self) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
-        let (name, badge) = match self.ownership {
-            StakeOwnership::Signer => ("Signer's stake account", None),
-            StakeOwnership::Other => ("Not the signer's stake account", Some("THIRD PARTY")),
-            StakeOwnership::Unknown => ("Ownership not verified", Some("UNVERIFIED")),
+        let (name, badge, amount_label) = match self.ownership {
+            StakeOwnership::Signer => ("Signer's stake account", None, "Voting stake"),
+            StakeOwnership::Other => (
+                "Not the signer's stake account",
+                Some("THIRD PARTY"),
+                "Voting stake (third party)",
+            ),
+            StakeOwnership::Unknown => (
+                "Ownership not verified",
+                Some("UNVERIFIED"),
+                "Voting stake (unverified)",
+            ),
         };
-        Ok(vec![
-            create_address_field(
-                "Stake account",
-                &self.account,
-                Some(name),
+        let mut fields = vec![create_address_field(
+            "Stake account",
+            &self.account,
+            Some(name),
+            None,
+            None,
+            badge,
+        )?];
+        if self.leaf_account != self.account {
+            fields.push(create_address_field(
+                "Stake account in proof",
+                &self.leaf_account,
+                Some("Holds the voting stake below"),
                 None,
                 None,
-                badge,
-            )?,
-            create_amount_field(
-                "Voting stake",
-                &format_token_amount(self.amount, self.leaf.decimals),
-                self.leaf.symbol,
-            )?,
-        ])
+                Some("UNVERIFIED"),
+            )?);
+        }
+        fields.push(create_amount_field(
+            amount_label,
+            &format_token_amount(self.amount, self.leaf.decimals),
+            self.leaf.symbol,
+        )?);
+        Ok(fields)
     }
 }
 
@@ -480,6 +502,7 @@ mod tests {
                 ("verifier".to_string(), VERIFIER.to_string()),
             ]),
             accounts_complete: true,
+            accounts_match_idl: true,
         }
     }
 

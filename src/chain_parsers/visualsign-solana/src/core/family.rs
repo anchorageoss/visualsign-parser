@@ -10,6 +10,7 @@ use crate::idl::builtin_programs::preset_idl_records;
 use solana_parser::Idl;
 use solana_parser::solana::idl_parser::parse_data_into_args;
 use std::collections::BTreeMap;
+use visualsign::encodings::escape_display_text;
 use visualsign::errors::VisualSignError;
 use visualsign::field_builders::{create_address_field, create_raw_data_field, create_text_field};
 use visualsign::{
@@ -25,6 +26,9 @@ pub(crate) struct ParsedInstruction {
     /// False when the instruction has fewer accounts than the IDL lists (omitted
     /// optionals), so positional names may be misaligned.
     pub accounts_complete: bool,
+    /// The account count equals the IDL's. Otherwise an added or missing account may shift
+    /// every name after it, so the generic view shows accounts by position.
+    pub accounts_match_idl: bool,
 }
 
 /// A family's semantic view of one instruction it recognizes.
@@ -121,6 +125,7 @@ pub(crate) fn parse(
         args,
         named_accounts,
         accounts_complete,
+        accounts_match_idl: accounts.len() == instruction.accounts.len(),
     })
 }
 
@@ -153,15 +158,21 @@ pub(crate) fn visualize_with_summary(
     let (title, condensed_fields, mut expanded_fields, summary) =
         match parse(&view.program_id, display_name, data, &view.accounts) {
             Ok(parsed) => {
-                let (title, condensed_fields, summary) = match recognize(&parsed)? {
-                    Some(action) => (action.title, action.condensed, action.summary),
+                let (title, condensed_fields, summary, names_apply) = match recognize(&parsed)? {
+                    Some(action) => (action.title, action.condensed, action.summary, true),
                     None => (
                         format!("{display_name}: {}", parsed.instruction_name),
                         generic_condensed(display_name, &parsed)?,
                         None,
+                        parsed.accounts_match_idl,
                     ),
                 };
-                let expanded_fields = expanded(&view.program_id, &parsed)?;
+                let accounts = if names_apply {
+                    AccountNames::Idl
+                } else {
+                    AccountNames::Position(&view.accounts)
+                };
+                let expanded_fields = expanded(&view.program_id, &parsed, accounts)?;
                 (title, condensed_fields, expanded_fields, summary)
             }
             Err(e) => {
@@ -218,25 +229,52 @@ fn generic_condensed(
         create_text_field("Instruction", &instruction.instruction_name)?,
     ];
     for (key, value) in &instruction.args {
-        fields.push(create_text_field(key, &format_arg_value(value))?);
+        fields.push(create_text_field(key, &arg_text(value))?);
     }
     Ok(fields)
+}
+
+/// How the expanded view labels accounts.
+enum AccountNames<'a> {
+    /// By IDL name: the profile recognized the layout, or the count equals the IDL's.
+    Idl,
+    /// "Account 1", "Account 2", ...: every account the instruction passes.
+    Position(&'a [String]),
 }
 
 fn expanded(
     program_id: &str,
     instruction: &ParsedInstruction,
+    accounts: AccountNames,
 ) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
     let mut fields = vec![
         create_text_field("Program ID", program_id)?,
         create_text_field("Instruction", &instruction.instruction_name)?,
         create_text_field("Discriminator", &instruction.discriminator)?,
     ];
-    for (account_name, account_address) in &instruction.named_accounts {
-        fields.push(create_text_field(account_name, account_address)?);
+    match accounts {
+        AccountNames::Idl => {
+            for (account_name, account_address) in &instruction.named_accounts {
+                fields.push(create_text_field(account_name, account_address)?);
+            }
+        }
+        AccountNames::Position(accounts) => {
+            for (index, account_address) in accounts.iter().enumerate() {
+                let label = format!("Account {}", index + 1);
+                fields.push(create_text_field(&label, account_address)?);
+            }
+        }
     }
     for (key, value) in &instruction.args {
-        fields.push(create_text_field(key, &format_arg_value(value))?);
+        fields.push(create_text_field(key, &arg_text(value))?);
     }
     Ok(fields)
+}
+
+/// Signed text is escaped, never filtered, so two different strings never look the same.
+fn arg_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => escape_display_text(text),
+        other => format_arg_value(other),
+    }
 }

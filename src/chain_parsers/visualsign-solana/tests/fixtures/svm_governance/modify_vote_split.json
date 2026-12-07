@@ -63,7 +63,7 @@
     "discriminator": "7434660079911b8b",
     "action": "Modify validator vote",
     "proposal": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
-    "vote": "Split",
+    "choice": "Split",
     "for": "2.21%",
     "against": "30.4%",
     "abstain": "67.39%",

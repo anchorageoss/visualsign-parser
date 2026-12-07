@@ -43,7 +43,7 @@ fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
             "From",
             "Program",
             "Proposal",
-            "Vote",
+            "Choice",
             "For",
             "Against",
             "Abstain",
@@ -65,7 +65,7 @@ fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
         top_level_value(&payload, "Proposal").unwrap(),
         "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD"
     );
-    assert_eq!(top_level_value(&payload, "Vote").unwrap(), "For");
+    assert_eq!(top_level_value(&payload, "Choice").unwrap(), "For");
     assert_eq!(top_level_value(&payload, "For").unwrap(), "100%");
     assert_eq!(
         top_level_value(&payload, "Validator vote account").unwrap(),
@@ -107,7 +107,7 @@ fn test_validator_vote_hoists_the_split() {
             "From",
             "Program",
             "Proposal",
-            "Vote",
+            "Choice",
             "For",
             "Against",
             "Abstain",
@@ -118,7 +118,7 @@ fn test_validator_vote_hoists_the_split() {
         ]),
         "unexpected top-level layout: {labels:?}"
     );
-    assert_eq!(top_level_value(&payload, "Vote").unwrap(), "Split");
+    assert_eq!(top_level_value(&payload, "Choice").unwrap(), "Split");
     assert_eq!(top_level_value(&payload, "For").unwrap(), "0.23%");
     assert_eq!(top_level_value(&payload, "Against").unwrap(), "99.19%");
     assert_eq!(top_level_value(&payload, "Abstain").unwrap(), "0.58%");
@@ -140,8 +140,8 @@ fn test_each_vote_proposes_a_summary() {
             "{name}"
         );
         assert!(
-            top_level_value(&payload, "Vote").is_some(),
-            "{name}: hoisted Vote row"
+            top_level_value(&payload, "Choice").is_some(),
+            "{name}: hoisted Choice row"
         );
         payload.validate_charset().unwrap();
     }
