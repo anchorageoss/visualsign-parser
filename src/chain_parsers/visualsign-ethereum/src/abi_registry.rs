@@ -63,8 +63,8 @@ struct AddressMapping {
 /// decode its calls, so kept functions sharing a skipped function's selector
 /// are dropped too.
 ///
-/// Fails if the input is not a JSON array, if it has entries and none parse, or
-/// if a skipped function's selector cannot be computed.
+/// Fails if the input is not a JSON array, if it has entries and none remain
+/// after skipping and selector pruning, or if a skipped function's selector cannot be computed.
 pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), String> {
     if let Ok(abi) = serde_json::from_str::<JsonAbi>(abi_json) {
         return Ok((abi, Vec::new()));
@@ -111,12 +111,6 @@ pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), Strin
             }
         }
     }
-    if items.is_empty() && total > 0 {
-        return Err(format!(
-            "no valid ABI entries out of {total}: {}",
-            skipped.join("; ")
-        ));
-    }
     let mut abi: JsonAbi = items.into_iter().collect();
     for functions in abi.functions.values_mut() {
         functions.retain(|f| {
@@ -132,6 +126,12 @@ pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), Strin
         });
     }
     abi.functions.retain(|_, functions| !functions.is_empty());
+    if abi.is_empty() && total > 0 {
+        return Err(format!(
+            "no valid ABI entries out of {total}: {}",
+            skipped.join("; ")
+        ));
+    }
     Ok((abi, skipped))
 }
 
@@ -520,6 +520,21 @@ mod tests {
                 .all(|s| s.contains("0xa9059cbb collides with skipped entry 0")),
             "{skipped:?}"
         );
+    }
+
+    #[test]
+    fn test_lenient_parse_fails_when_pruning_removes_every_entry() {
+        const ONLY_COLLIDING: &str = r#"[
+            {"type": "function", "name": "transfer", "inputs": [
+                {"name": "to", "type": "address"}, {"name": "amount", "type": "uint256"}
+            ], "outputs": [], "stateMutability": "bogus"},
+            {"type": "function", "name": "transfer", "inputs": [
+                {"name": "to", "type": "address"}, {"name": "amount", "type": "uint256"}
+            ], "outputs": [], "stateMutability": "nonpayable"}
+        ]"#;
+        let err = parse_abi_lenient(ONLY_COLLIDING).unwrap_err();
+        assert!(err.contains("no valid ABI entries"), "{err}");
+        assert!(parse_abi_lenient("[]").unwrap().0.is_empty());
     }
 
     #[test]
