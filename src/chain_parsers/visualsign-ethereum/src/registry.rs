@@ -244,15 +244,25 @@ impl ContractRegistry {
         chain_id: Option<ChainId>,
         token: Address,
     ) -> Option<crate::token_metadata::ErcStandard> {
-        let metadata = match chain_id {
+        self.get_token_metadata(chain_id, token)
+            .map(|m| m.erc_standard.clone())
+    }
+
+    /// Returns the registered metadata for `token`, with the same chain-id-less
+    /// fallback as [`Self::get_token_erc_standard`].
+    pub fn get_token_metadata(
+        &self,
+        chain_id: Option<ChainId>,
+        token: Address,
+    ) -> Option<&TokenMetadata> {
+        match chain_id {
             Some(c) => self.token_metadata.get(&(c, token)),
             None => self
                 .token_metadata
                 .iter()
                 .find(|((_, addr), _)| *addr == token)
                 .map(|(_, m)| m),
-        };
-        metadata.map(|m| m.erc_standard.clone())
+        }
     }
 
     /// Registers a well-known address that exists on all chains at the same address
