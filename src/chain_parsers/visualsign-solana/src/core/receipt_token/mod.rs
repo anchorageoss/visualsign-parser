@@ -1,27 +1,19 @@
 //! Shared rendering for programs where the signer supplies an asset, receives a receipt token
 //! and later redeems it (Jupiter Lend Earn, Abra); a preset declares one [`ReceiptTokenProgram`].
 
+use crate::core::family::{self, AccountRow, ActionView, ParsedInstruction};
 use crate::core::{
-    InstructionView, NamedAccounts, SolanaIntegrationConfigData, TransactionSummary,
-    VisualizerContext, find_idl_instruction, format_arg_value, is_unresolved_placeholder,
-    name_idl_accounts,
+    InstructionView, SolanaIntegrationConfigData, TransactionSummary, VisualizerContext,
+    is_unresolved_placeholder,
 };
-use crate::idl::builtin_programs::preset_idl_records;
 use crate::presets::associated_token_account::interface::get_associated_token_address_with_program_id;
 use crate::utils::{TokenInfo, format_token_amount, lookup_token, truncate_address};
-use solana_parser::Idl;
-use solana_parser::solana::idl_parser::parse_data_into_args;
 use solana_pubkey::Pubkey;
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use visualsign::AnnotatedPayloadField;
 use visualsign::errors::VisualSignError;
-use visualsign::field_builders::{
-    create_address_field, create_amount_field, create_raw_data_field, create_text_field,
-};
-use visualsign::{
-    AnnotatedPayloadField, SignablePayloadField, SignablePayloadFieldCommon,
-    SignablePayloadFieldListLayout, SignablePayloadFieldPreviewLayout, SignablePayloadFieldTextV2,
-};
+use visualsign::field_builders::{create_address_field, create_amount_field, create_text_field};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -257,61 +249,7 @@ pub(crate) enum Seed {
     Account(&'static str),
 }
 
-pub(crate) struct ParsedInstruction {
-    pub instruction_name: String,
-    pub discriminator: String,
-    pub args: serde_json::Map<String, serde_json::Value>,
-    pub named_accounts: BTreeMap<String, String>,
-    /// False when the instruction has fewer accounts than the IDL lists (omitted
-    /// optionals), so positional names may be misaligned.
-    pub accounts_complete: bool,
-}
-
 impl ReceiptTokenProgram {
-    /// The IDL registered for `program_id` in `idl::builtin_programs`.
-    pub(crate) fn idl(&self) -> Option<&'static Idl> {
-        preset_idl_records()
-            .get(self.program_id)?
-            .custom_idl
-            .as_ref()
-    }
-
-    pub(crate) fn parse(
-        &self,
-        data: &[u8],
-        accounts: &[String],
-    ) -> Result<ParsedInstruction, Box<dyn std::error::Error>> {
-        if data.len() < 8 {
-            return Err("Invalid instruction data length".into());
-        }
-        let idl = self
-            .idl()
-            .ok_or_else(|| format!("{} IDL not available", self.display_name))?;
-        let instruction = find_idl_instruction(idl, data).ok_or_else(|| {
-            format!(
-                "no matching instruction discriminator found for instruction data: {}",
-                hex::encode(data)
-            )
-        })?;
-        let args = parse_data_into_args(data, instruction, idl).map_err(|e| {
-            format!(
-                "failed to parse instruction data for instruction '{}': {e}",
-                instruction.name
-            )
-        })?;
-        let NamedAccounts {
-            accounts: named_accounts,
-            complete: accounts_complete,
-        } = name_idl_accounts(instruction, accounts);
-        Ok(ParsedInstruction {
-            instruction_name: instruction.name.clone(),
-            discriminator: hex::encode(instruction.discriminator.as_deref().unwrap_or_default()),
-            args,
-            named_accounts,
-            accounts_complete,
-        })
-    }
-
     fn action(&self, instruction_name: &str) -> Option<&'static Action> {
         self.actions
             .iter()
@@ -339,13 +277,8 @@ pub(crate) fn find_program<'a>(
         .find(|program| program.program_id == program_id)
 }
 
-/// Registers every instruction of every program with the dispatcher.
 pub(crate) fn config_data(programs: &[ReceiptTokenProgram]) -> SolanaIntegrationConfigData {
-    let programs = programs
-        .iter()
-        .map(|program| (program.program_id, BTreeMap::from([("*", vec!["*"])])))
-        .collect();
-    SolanaIntegrationConfigData { programs }
+    family::config_data(programs.iter().map(|program| program.program_id))
 }
 
 pub(crate) fn visualize(
@@ -368,72 +301,22 @@ pub(crate) fn visualize_with_summary(
     context: &VisualizerContext,
 ) -> Result<(AnnotatedPayloadField, Option<TransactionSummary>), VisualSignError> {
     let view = InstructionView::from_context(context);
-    let data = context.data();
     let program = find_program(programs, &view.program_id).ok_or_else(|| {
         VisualSignError::DecodeError(format!(
             "program {} is not handled by this preset",
             view.program_id
         ))
     })?;
-
-    let instruction_data_hex = hex::encode(data);
-    let fallback_text = format!(
-        "Program ID: {}\nData: {instruction_data_hex}",
-        view.program_id
-    );
-
-    let (parts, summary) = match program.parse(data, &view.accounts) {
-        Ok(parsed) => {
-            let action = UserAction::from_parsed(program, &parsed);
-            let summary = action
-                .as_ref()
-                .and_then(|action| action.summary(&parsed, &view.program_id, context));
-            (
-                build_parsed_fields(program, &parsed, action.as_ref(), &view.program_id)?,
-                summary,
-            )
-        }
-        Err(e) => {
-            let index = context.instruction_index();
-            tracing::warn!(
-                "Failed to parse {} instruction {index} with IDL: {e}",
-                program.display_name
-            );
-            (build_fallback_fields(program, &view.program_id)?, None)
-        }
-    };
-    let (title, condensed_fields, mut expanded_fields) = parts;
-
-    let condensed = SignablePayloadFieldListLayout {
-        fields: condensed_fields,
-    };
-    expanded_fields.push(create_raw_data_field(data, Some(instruction_data_hex))?);
-    let expanded = SignablePayloadFieldListLayout {
-        fields: expanded_fields,
-    };
-
-    let preview_layout = SignablePayloadFieldPreviewLayout {
-        title: Some(SignablePayloadFieldTextV2 { text: title }),
-        subtitle: Some(SignablePayloadFieldTextV2 {
-            text: String::new(),
-        }),
-        condensed: Some(condensed),
-        expanded: Some(expanded),
-    };
-
-    let index = context.instruction_index() + 1;
-    let field = AnnotatedPayloadField {
-        static_annotation: None,
-        dynamic_annotation: None,
-        signable_payload_field: SignablePayloadField::PreviewLayout {
-            common: SignablePayloadFieldCommon {
-                label: format!("Instruction {index}"),
-                fallback_text,
-            },
-            preview_layout,
-        },
-    };
-    Ok((field, summary))
+    family::visualize_with_summary(context, &view, program.display_name, |parsed| {
+        let Some(action) = UserAction::from_parsed(program, parsed) else {
+            return Ok(None);
+        };
+        Ok(Some(ActionView {
+            title: action.title(),
+            condensed: build_user_action_condensed(&action, parsed, &view.program_id)?,
+            summary: action.summary(parsed, &view.program_id, context),
+        }))
+    })
 }
 
 /// Both mints of a position. `None` info = unknown mint: raw units and a truncated address.
@@ -760,33 +643,6 @@ fn classify_escrow(
     }
 }
 
-/// A program account the action names as a row; a lookup-table placeholder is shown badged.
-struct AccountRow {
-    label: &'static str,
-    account: String,
-}
-
-impl AccountRow {
-    fn resolved(&self) -> bool {
-        !is_unresolved_placeholder(&self.account)
-    }
-
-    fn field(&self) -> Result<AnnotatedPayloadField, VisualSignError> {
-        if self.resolved() {
-            create_address_field(self.label, &self.account, None, None, None, None)
-        } else {
-            create_address_field(
-                self.label,
-                &self.account,
-                Some("Not resolved (address lookup table)"),
-                None,
-                None,
-                Some("UNVERIFIED"),
-            )
-        }
-    }
-}
-
 pub(crate) struct UserAction<'a> {
     program: &'a ReceiptTokenProgram,
     action: &'static Action,
@@ -821,13 +677,7 @@ impl<'a> UserAction<'a> {
         )?;
         let recipient =
             Recipient::resolve(program, action, &instruction.named_accounts, &position)?;
-        let mut rows = Vec::with_capacity(action.account_rows.len());
-        for &(label, name) in action.account_rows {
-            rows.push(AccountRow {
-                label,
-                account: instruction.named_accounts.get(name)?.clone(),
-            });
-        }
+        let rows = AccountRow::all_named(action.account_rows, &instruction.named_accounts)?;
         Some(Self {
             program,
             action,
@@ -970,46 +820,6 @@ fn u64_arg(args: &serde_json::Map<String, serde_json::Value>, name: &str) -> Opt
     args.get(name).and_then(|v| v.as_u64())
 }
 
-type PreviewParts = (
-    String,
-    Vec<AnnotatedPayloadField>,
-    Vec<AnnotatedPayloadField>,
-);
-
-fn build_parsed_fields(
-    program: &ReceiptTokenProgram,
-    instruction: &ParsedInstruction,
-    action: Option<&UserAction>,
-    program_id: &str,
-) -> Result<PreviewParts, VisualSignError> {
-    let (title, condensed_fields) = match action {
-        Some(action) => (
-            action.title(),
-            build_user_action_condensed(action, instruction, program_id)?,
-        ),
-        None => (
-            format!("{}: {}", program.display_name, instruction.instruction_name),
-            build_generic_condensed(program, instruction)?,
-        ),
-    };
-
-    let mut expanded_fields = vec![
-        create_text_field("Program ID", program_id)?,
-        create_text_field("Instruction", &instruction.instruction_name)?,
-        create_text_field("Discriminator", &instruction.discriminator)?,
-    ];
-
-    for (account_name, account_address) in &instruction.named_accounts {
-        expanded_fields.push(create_text_field(account_name, account_address)?);
-    }
-
-    for (key, value) in &instruction.args {
-        expanded_fields.push(create_text_field(key, &format_arg_value(value))?);
-    }
-
-    Ok((title, condensed_fields, expanded_fields))
-}
-
 /// Ordered by what an approver confirms first.
 fn build_user_action_condensed(
     action: &UserAction,
@@ -1037,43 +847,11 @@ fn build_user_action_condensed(
     Ok(fields)
 }
 
-fn build_generic_condensed(
-    program: &ReceiptTokenProgram,
-    instruction: &ParsedInstruction,
-) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
-    let mut fields = vec![
-        create_text_field("Program", program.display_name)?,
-        create_text_field("Instruction", &instruction.instruction_name)?,
-    ];
-    for (key, value) in &instruction.args {
-        fields.push(create_text_field(key, &format_arg_value(value))?);
-    }
-    Ok(fields)
-}
-
-fn build_fallback_fields(
-    program: &ReceiptTokenProgram,
-    program_id: &str,
-) -> Result<PreviewParts, VisualSignError> {
-    let title = format!("{}: Unknown Instruction", program.display_name);
-
-    let condensed_fields = vec![
-        create_text_field("Program", program.display_name)?,
-        create_text_field("Status", "Unknown instruction type")?,
-    ];
-
-    let expanded_fields = vec![
-        create_text_field("Program ID", program_id)?,
-        create_text_field("Status", "Unknown instruction type")?,
-    ];
-
-    Ok((title, condensed_fields, expanded_fields))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use visualsign::SignablePayloadField;
 
     fn accounts(asset: &str, receipt: &str) -> BTreeMap<String, String> {
         BTreeMap::from([

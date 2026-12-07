@@ -1,0 +1,95 @@
+{
+  "description": "SVM Governance vote override: a staker votes 100% for with 119.874734061 SOL of stake (mainnet)",
+  "source": "https://solscan.io/tx/adJdjjeXp41Jba3UMCvxgXBmaHpjuZBq8vtHXiq3bon3tbAk35qtz1iUVqqbrTzeE1mhfREi1Wv8aqXJ3CMXGcs",
+  "signature": "adJdjjeXp41Jba3UMCvxgXBmaHpjuZBq8vtHXiq3bon3tbAk35qtz1iUVqqbrTzeE1mhfREi1Wv8aqXJ3CMXGcs",
+  "cluster": "mainnet-beta",
+  "full_transaction_note": "3 instructions: [0] ComputeBudget, [1] ComputeBudget, [2] SVM Governance cast_vote_override. Testing instruction [2]. Slot 442367985.",
+  "instruction_index": 2,
+  "instruction_data": "31A1Pu1hzi5Lx4vPFTjvehYuArrJscdSjGQuQ6rwz6dMEnZueJv2t1XVSjfhj6tW8q8RGEQoTiaJPDXMn7FsrUjNmFEh6xka8zn4Ev42gC4YPCxeSENxGw14KFkvZ3BDV7LS5YBmQ31vpLotw7DEUX6n8cBd2s2q5WjRAbpCUF4Zx5cmBhqzUBZCx97VbjTQnjJjMj3QG7vx4JH9zuhA8P38GgSapfhJ2kyJBbhyZK1c8ZBL7wZZgrPuBASiEmKypJg82UjhiJ8sWW4pBznXrHNPGoHbrKC2Ge8EgevKcv7u2bBhF41vEURk6wQfDr3YxSPA1uWuGDjK6AGoSLLJ3ziER6g49MZemQyJYY3iodTsfbVTsPRLeijoKCW8jdjwUMoTdRQAL8Toto4eJD7TSXZ1FWon9RMa3DHuhWZG9VcEVMTUdsomYwYLTU6xQoCPNpQCEkQDpa8gduSgpC463rJwsyjY8S67EbSXev1eEK2L1FpQB3qx3VGnAck5Jpc8kZdX5meFaitHgeBZujhG6kt9b4NxhTGUy1XVcmdpja2JRsXwnWuQo4DWfDdkrx3oHfvzKBKfFDpsPrekj4we7BSpinZzX3HWNMmFikyjPqFcuxESgbYeb",
+  "program_id": "govYkyQ3ePtGULAtY6V75qjWE8UH4vCUVQ1W4HdCAZU",
+  "accounts": [
+    {
+      "pubkey": "72637GRaNHntYs2BGKFojrXCf7bqQpq1XJHxqZgc87y7",
+      "signer": true,
+      "writable": true,
+      "description": "signer"
+    },
+    {
+      "pubkey": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
+      "signer": false,
+      "writable": true,
+      "description": "proposal"
+    },
+    {
+      "pubkey": "4mgEEoXuCM1DGCjtNPVUdk1gZaDVbzdHkQDsR8xvwvio",
+      "signer": false,
+      "writable": true,
+      "description": "validator_vote"
+    },
+    {
+      "pubkey": "9RXDftY5xyhtYyzk4z7U9ddvBF2Z8DMfXmV6P6du9dxS",
+      "signer": false,
+      "writable": false,
+      "description": "spl_vote_account"
+    },
+    {
+      "pubkey": "68MoXSutfNmQZqYa6Cg9pRhkYUQe6XRWHFiKbhcegi7H",
+      "signer": false,
+      "writable": true,
+      "description": "vote_override"
+    },
+    {
+      "pubkey": "9eAhgSw4AKqtgaXAkkhziLHBFt6CNfHBzsS8trL9Eb51",
+      "signer": false,
+      "writable": true,
+      "description": "vote_override_cache"
+    },
+    {
+      "pubkey": "8zJis99sCF17S13YXpvvg3vEVN5A3sPQdp9B7s5rhJ9u",
+      "signer": false,
+      "writable": false,
+      "description": "spl_stake_account"
+    },
+    {
+      "pubkey": "ncnwF8AgynRcdEnGLcprSQNaKvgSMTgk3yPRc8cf9Zf",
+      "signer": false,
+      "writable": false,
+      "description": "snapshot_program"
+    },
+    {
+      "pubkey": "BgGcreehz7x4RTEn1o9UedQ7GWKpuZp562BHuvQf5CzV",
+      "signer": false,
+      "writable": false,
+      "description": "consensus_result"
+    },
+    {
+      "pubkey": "C1y6pskPd7Z8yF6AFpJRLwp6HATU48qg3ut2BSdfNJB8",
+      "signer": false,
+      "writable": false,
+      "description": "meta_merkle_proof"
+    },
+    {
+      "pubkey": "11111111111111111111111111111111",
+      "signer": false,
+      "writable": false,
+      "description": "system_program"
+    }
+  ],
+  "expected_title": "Cast Vote on Solana Governance Proposal",
+  "expected_fields": {
+    "instruction": "cast_vote_override",
+    "discriminator": "e1088962d69cb73e",
+    "action": "Cast vote override",
+    "proposal": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
+    "vote": "For",
+    "for": "100%",
+    "against": "0%",
+    "abstain": "0%",
+    "validator_vote_account": "9RXDftY5xyhtYyzk4z7U9ddvBF2Z8DMfXmV6P6du9dxS",
+    "stake_account": "8zJis99sCF17S13YXpvvg3vEVN5A3sPQdp9B7s5rhJ9u",
+    "voting_stake": "119.874734061",
+    "for_votes_bp": "10000",
+    "vote_override": "68MoXSutfNmQZqYa6Cg9pRhkYUQe6XRWHFiKbhcegi7H",
+    "raw_data": "e1088962d69cb73e1027000000000000000000000000000000000000000000000b000000008fe078c726fc0a43f750429cb850e6ed8664af1e9aefb01dfc289715fcd8b1d13ac35e1cd25d2e3b345abafe1baee5eaac7a5a8ad634799251a5a2620d5a0b8d7d6d3882603f8f6f5dd239a25f4979cfe7c0aaefd5df7c92f1bb1ba1faa0b0227e147029326a7cdfec27fdff022007e2decba90e9d6cd928baaf7854a4ffb5c034349b50a86d01a076b80053107b0215457cc8cc061fc5ce8f24b306dcfb258bd28d169bd893bea4c19b5554aea41761998f7593df7be04bebee7206c3231551c4db81038b66908537fff855ab795a39f98118c0aa1dadad0b6c51eb439773911a5eeaf97557bce3a0c1507138f3b13882c685aa171ea983b44d527594c57ee918c819ff58b5ae7288ffb2eedb308450a09a55f10ee908a5f0ce4357cbab05862fbdfe4b469c39df454d7170ec72ef12e33d74c3ea3f8409cfa4007ae3d77f30e3dc7766a5176a34bd73b37c81eaf6ee5b64c581cc9dc9f449fdbfe0000709596d65a08d75eb75214c12e0abb16166e72bf53194caadd724b9432c33f0d23676aff3e495ed3f55affb325c9e9368127ea150e85acb477afcb447f44fecebb8ed4717e91b000000"
+  }
+}

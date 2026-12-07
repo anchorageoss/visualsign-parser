@@ -1,0 +1,94 @@
+{
+  "description": "SVM Governance vote override change: a staker moves the vote to 100% abstain with 52.743017999 SOL of stake (mainnet)",
+  "source": "https://solscan.io/tx/35HE61hVEayxmT1quvnEmDWpPsYmMTcPuYtPD6LAq84xi935Ruq8cEJdy5R1t3W5QPCzE6V3MAJfUQi7Jn1TyRoS",
+  "signature": "35HE61hVEayxmT1quvnEmDWpPsYmMTcPuYtPD6LAq84xi935Ruq8cEJdy5R1t3W5QPCzE6V3MAJfUQi7Jn1TyRoS",
+  "cluster": "mainnet-beta",
+  "full_transaction_note": "3 instructions: [0] ComputeBudget, [1] ComputeBudget, [2] SVM Governance modify_vote_override. Testing instruction [2]. Slot 442344419.",
+  "instruction_index": 2,
+  "instruction_data": "5FutqbY4pqmzBQujaxBEzyjsqxGMv3YpwZBAtRz4hQEethYkqKe7LgZ7fL3bqkSsxLxAux472J3V35MT9jr1BzutGe82pwPXAF8oiJWeyqWkyGg6uQCoMfSRZQ2NVNyfVmdLTHbRpueVxVneqqufRwZk5ByaUhkUSwfcNDWFY9VbKgeZcM8jNkXmHtAVJxE9iKWHpkYKebR5L2LwRMEnFUjzy7VzpEUYdCd2UwLvc2ktTAj7oC5pThcZTJZZmD8bHxKt8D8NzgkemiWUsT67qaFEX9X6dGSQj57JphoaFzmMgx34AUxo6XSpVre4LLZYQHtKHChnvnpBqtjL3xSXR1GnkVVHpRYpV8C5mWMeSCpWbqG3rbAFoPBpgPMd7BqNKS7Eh2omGP996vNhKtmbV7B29pbeSgoMu1AR8xuihUeP7FxeCqYf2Uynaj1pA6VWchqFHuWXpTF4sKCLYEoenn1Vn1dPaGmouaXWRyXgBzhrXzHbotBxxvx2yB467MZ3x5iyBLNqofCjiVWESF8MfKGN1BXQb",
+  "program_id": "govYkyQ3ePtGULAtY6V75qjWE8UH4vCUVQ1W4HdCAZU",
+  "accounts": [
+    {
+      "pubkey": "62T4Jo8qqwcK5Vvfz2eVLWAupdi6dzLnW9mrkM4VCr5j",
+      "signer": true,
+      "writable": true,
+      "description": "signer"
+    },
+    {
+      "pubkey": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
+      "signer": false,
+      "writable": true,
+      "description": "proposal"
+    },
+    {
+      "pubkey": "Bz39Dr8m4hmwURJsjYNMFZXQfG6SBksb52yNVFpwmapF",
+      "signer": false,
+      "writable": false,
+      "description": "validator_vote"
+    },
+    {
+      "pubkey": "MARvNLH6rCLroQEGr8fWNxygJ7fHJRCfykRk9DqzwVn",
+      "signer": false,
+      "writable": false,
+      "description": "spl_vote_account"
+    },
+    {
+      "pubkey": "89qoC8pTZ7zArovNDU6tCpZgq9i7cB28ejb4qM1gqzm8",
+      "signer": false,
+      "writable": true,
+      "description": "vote_override"
+    },
+    {
+      "pubkey": "C4Hms6vsgPsRVg6ZA7ovo8TEiUqEfmkXtJRBRnQRwAdX",
+      "signer": false,
+      "writable": true,
+      "description": "vote_override_cache"
+    },
+    {
+      "pubkey": "ddwDytMBgYq8mX6rQaoBthbjStFjE2QuEVvLQx5Yvcn",
+      "signer": false,
+      "writable": false,
+      "description": "spl_stake_account"
+    },
+    {
+      "pubkey": "ncnwF8AgynRcdEnGLcprSQNaKvgSMTgk3yPRc8cf9Zf",
+      "signer": false,
+      "writable": false,
+      "description": "snapshot_program"
+    },
+    {
+      "pubkey": "BgGcreehz7x4RTEn1o9UedQ7GWKpuZp562BHuvQf5CzV",
+      "signer": false,
+      "writable": false,
+      "description": "consensus_result"
+    },
+    {
+      "pubkey": "rHmkeZejRrBiFzCWxh1sZ4vZRny21zhCVYBuviddXCD",
+      "signer": false,
+      "writable": false,
+      "description": "meta_merkle_proof"
+    },
+    {
+      "pubkey": "11111111111111111111111111111111",
+      "signer": false,
+      "writable": false,
+      "description": "system_program"
+    }
+  ],
+  "expected_title": "Modify Vote on Solana Governance Proposal",
+  "expected_fields": {
+    "instruction": "modify_vote_override",
+    "discriminator": "2a367b57ef9816ba",
+    "action": "Modify vote override",
+    "proposal": "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD",
+    "vote": "Abstain",
+    "for": "0%",
+    "against": "0%",
+    "abstain": "100%",
+    "validator_vote_account": "MARvNLH6rCLroQEGr8fWNxygJ7fHJRCfykRk9DqzwVn",
+    "stake_account": "ddwDytMBgYq8mX6rQaoBthbjStFjE2QuEVvLQx5Yvcn",
+    "voting_stake": "52.743017999",
+    "abstain_votes_bp": "10000",
+    "raw_data": "2a367b57ef9816ba0000000000000000000000000000000010270000000000000900000021efc439c3b0b27d63d3be17c0559b5e21e7116bf059ca9edfe73125b1d852cf7631b40ae14b534d84f0a0e0914f19f51ab5327bb852a62f295c9e84098323cc06a6161bfdb2b97f1e1b3fc5ad74b1efdcfaea76d107ceca0853dab8082d49e3971313876e2a209dd87e18b933d1e6fe7fd830e53ec259bde78dad11b8cef405605540fa65864c7fb0d48769809da30056ed57c34128bafd6c83864ca69f94cd3700c81e98a6c5aea8a95b6f872f64c4136d9e5813420fe3af703688de51a861c28ae9e623563fbd828d6f452218a624be8d882a72d33ef2c5e45792297e6b66766a37e4ed1f3ae3bfabbe664e6b3656d03aa33f61a219fac9afc071aed44af9f86cc440274f5e320908f5bb0409317595f8ecb8ca372b5c147bb84ffe2f04dc4aa97a6b5aea2053942234ff2618f546da52850accfd2229d1207975b89bd4ce0962abea481251c623c952b4d00c032d9d7f7c8cbf5f8aeca34d1cc0e8c6cd470f96ba470c000000"
+  }
+}

@@ -332,6 +332,9 @@ pub fn assert_no_summary(payload: &SignablePayload, default_title: &str) {
         "Receive",
         "Burn",
         "Pay",
+        "Proposal",
+        "Vote",
+        "Stake account",
     ] {
         assert!(
             top_level_value(payload, label).is_none(),

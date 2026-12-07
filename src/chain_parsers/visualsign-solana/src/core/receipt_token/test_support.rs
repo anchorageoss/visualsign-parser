@@ -2,10 +2,26 @@
 //! that a profile names only arguments and accounts its IDL has.
 
 use super::{Flow, ReceiptTokenProgram, RecipientRule, Seed};
+use crate::core::family::{self, ParsedInstruction};
 use solana_instruction::{AccountMeta, Instruction};
+use solana_parser::Idl;
 use solana_parser::solana::structs::IdlType;
 use solana_pubkey::Pubkey;
 use std::str::FromStr;
+
+impl ReceiptTokenProgram {
+    pub(crate) fn idl(&self) -> Option<&'static Idl> {
+        family::registered_idl(self.program_id)
+    }
+
+    pub(crate) fn parse(
+        &self,
+        data: &[u8],
+        accounts: &[String],
+    ) -> Result<ParsedInstruction, Box<dyn std::error::Error>> {
+        family::parse(self.program_id, self.display_name, data, accounts)
+    }
+}
 
 /// `name` from the program's IDL: discriminator plus the `u64` args, over one account per
 /// IDL account from `accounts` (name to key, first match wins) or a fresh key.
