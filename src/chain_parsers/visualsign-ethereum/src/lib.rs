@@ -678,12 +678,12 @@ fn convert_to_visual_sign_payload(
 ) -> Result<SignablePayload, VisualSignError> {
     let network_name = networks::get_network_name(Some(chain_id));
     let fee_symbol = networks::get_fee_paying_asset_symbol(chain_id);
-    // Beacon request predeploys (EIP-7002/7251) are matched on the destination
-    // address alone, ahead of every registry, token and ABI path, and the tx
+    // Beacon request predeploys (EIP-7002/7251) are matched on chain id and
+    // destination address, ahead of every registry, token and ABI path, and the tx
     // value they receive is the request fee rather than an amount sent.
-    let beacon_request = transaction
-        .to()
-        .and_then(|to| contracts::core::beacon_requests::visualize(to, transaction.input()));
+    let beacon_request = transaction.to().and_then(|to| {
+        contracts::core::beacon_requests::visualize(chain_id, to, transaction.input())
+    });
 
     let mut fields = vec![SignablePayloadField::TextV2 {
         common: SignablePayloadFieldCommon {
@@ -722,7 +722,7 @@ fn convert_to_visual_sign_payload(
             common: SignablePayloadFieldCommon {
                 fallback_text: fee_symbol.map_or_else(|| value.clone(), |s| format!("{value} {s}")),
                 label: if beacon_request.is_some() {
-                    "Request Fee"
+                    "Request Fee (non-refundable)"
                 } else {
                     "Value"
                 }
@@ -2944,8 +2944,12 @@ mod tests {
     }
 
     fn hoodi_tx_to(to: Address, calldata_hex: &str) -> SignablePayload {
+        tx_to(560_048, to, calldata_hex)
+    }
+
+    fn tx_to(chain_id: u64, to: Address, calldata_hex: &str) -> SignablePayload {
         let tx = TypedTransaction::Eip1559(alloy_consensus::TxEip1559 {
-            chain_id: 560_048,
+            chain_id,
             nonce: 0,
             gas_limit: 200_000,
             max_fee_per_gas: 2_000_000_000,
@@ -2976,7 +2980,10 @@ mod tests {
             HOODI_WITHDRAWAL_CALLDATA,
         );
         let labels = field_labels(&payload);
-        assert!(labels.contains(&"Request Fee".to_string()), "{labels:?}");
+        assert!(
+            labels.contains(&"Request Fee (non-refundable)".to_string()),
+            "{labels:?}"
+        );
         assert!(!labels.contains(&"Value".to_string()), "{labels:?}");
         assert!(
             labels.contains(&"Validator Partial Withdrawal".to_string()),
@@ -3000,6 +3007,30 @@ mod tests {
             !labels.iter().any(|l| l.contains("Validator")),
             "{labels:?}"
         );
+    }
+
+    #[test]
+    fn test_beacon_request_not_decoded_on_chains_without_beacon_chain() {
+        for chain_id in [42161, 137, 8453, 10, 56, 100, 43114] {
+            let payload = tx_to(
+                chain_id,
+                contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+                HOODI_WITHDRAWAL_CALLDATA,
+            );
+            let labels = field_labels(&payload);
+            assert!(
+                labels.contains(&"Value".to_string()),
+                "{chain_id} {labels:?}"
+            );
+            assert!(
+                labels.contains(&"Input Data".to_string()),
+                "{chain_id} {labels:?}"
+            );
+            assert!(
+                !labels.iter().any(|l| l.contains("Validator")),
+                "{chain_id} {labels:?}"
+            );
+        }
     }
 
     #[test]

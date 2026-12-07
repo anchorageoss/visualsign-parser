@@ -3,10 +3,13 @@
 //!
 //! Their calldata is not ABI encoded: there is no selector, only a fixed
 //! layout of validator pubkeys and an amount. Dispatch is by destination
-//! address alone. Both contracts are deployed from a presigned keyless
-//! transaction, so the address pins the code on every chain that has them.
+//! address alone, and only on chains whose consensus layer processes the
+//! requests. Both contracts are deployed from a presigned keyless
+//! transaction, so anyone can put the same code at the same address on any
+//! EVM chain, where nothing ever dequeues the request and the fee is lost.
 
 use crate::fmt::format_ether;
+use crate::networks::id::ethereum;
 use alloy_primitives::{Address, address};
 use visualsign::SignablePayloadField;
 use visualsign::field_builders::{
@@ -20,15 +23,25 @@ pub const WITHDRAWAL_REQUEST_PREDEPLOY: Address =
 pub const CONSOLIDATION_REQUEST_PREDEPLOY: Address =
     address!("0000BBdDc7CE488642fb579F8B00f3a590007251");
 
+/// Ethereum mainnet and the testnets with Pectra live: Sepolia, Holesky, Hoodi.
+const BEACON_CHAIN_IDS: [u64; 4] = [
+    ethereum::MAINNET,
+    ethereum::SEPOLIA,
+    ethereum::HOLESKY,
+    560_048,
+];
+
 const PUBKEY_LEN: usize = 48;
 const WITHDRAWAL_REQUEST_LEN: usize = PUBKEY_LEN + 8;
 const CONSOLIDATION_REQUEST_LEN: usize = PUBKEY_LEN * 2;
 
-/// Decodes a call to either predeploy. Returns `None` for any other
-/// destination or for calldata that does not have the exact request length,
-/// so the caller keeps its raw fallback.
-pub fn visualize(to: Address, input: &[u8]) -> Option<SignablePayloadField> {
-    if to == WITHDRAWAL_REQUEST_PREDEPLOY && input.len() == WITHDRAWAL_REQUEST_LEN {
+/// Decodes a call to either predeploy. Returns `None` on a chain without a
+/// beacon chain, for any other destination, or for calldata that does not
+/// have the exact request length, so the caller keeps its raw fallback.
+pub fn visualize(chain_id: u64, to: Address, input: &[u8]) -> Option<SignablePayloadField> {
+    if !BEACON_CHAIN_IDS.contains(&chain_id) {
+        None
+    } else if to == WITHDRAWAL_REQUEST_PREDEPLOY && input.len() == WITHDRAWAL_REQUEST_LEN {
         visualize_withdrawal(input)
     } else if to == CONSOLIDATION_REQUEST_PREDEPLOY && input.len() == CONSOLIDATION_REQUEST_LEN {
         visualize_consolidation(input)
@@ -59,11 +72,21 @@ fn visualize_withdrawal(input: &[u8]) -> Option<SignablePayloadField> {
     } else {
         let eth = format_ether(u128::from(gwei) * 1_000_000_000);
         fields.push(create_text_field("Request", "Partial withdrawal").ok()?);
-        fields.push(create_amount_field("Amount", &eth, "ETH").ok()?);
-        fields.push(create_number_field("Amount (gwei)", &gwei.to_string(), "gwei").ok()?);
+        fields.push(create_amount_field("Requested Amount (up to)", &eth, "ETH").ok()?);
+        fields.push(
+            create_number_field("Requested Amount (up to, gwei)", &gwei.to_string(), "gwei")
+                .ok()?,
+        );
+        fields.push(
+            create_text_field(
+                "Note",
+                "Ignored unless the validator has compounding (0x02) credentials. The amount withdrawn is capped at the balance above 32 ETH minus pending withdrawals",
+            )
+            .ok()?,
+        );
         (
             "Validator Partial Withdrawal",
-            format!("Withdraw {eth} ETH ({gwei} gwei) from validator {pubkey}"),
+            format!("Withdraw up to {eth} ETH ({gwei} gwei) from validator {pubkey}"),
         )
     };
     Some(create_preview_layout(title, subtitle, fields).signable_payload_field)
@@ -93,14 +116,19 @@ fn visualize_consolidation(input: &[u8]) -> Option<SignablePayloadField> {
     } else {
         create_preview_layout(
             "Validator Consolidation",
-            format!("Move the entire balance of validator {source} to validator {target}"),
+            format!("Consolidate validator {source} into validator {target}"),
             vec![
                 contract,
                 create_text_field("Source Validator Pubkey", &source).ok()?,
                 create_text_field("Target Validator Pubkey", &target).ok()?,
                 create_text_field(
                     "Request",
-                    "Consolidation: the source validator exits and its entire balance moves to the target",
+                    "Consolidation: the source validator exits and its balance, up to its effective balance, moves to the target",
+                )
+                .ok()?,
+                create_text_field(
+                    "Note",
+                    "Ignored unless the target validator has compounding (0x02) credentials",
                 )
                 .ok()?,
             ],
@@ -156,43 +184,52 @@ mod tests {
     #[test]
     fn hoodi_partial_withdrawal() {
         let calldata = hex::decode(format!("{PUBKEY_A}00000000005749ff")).unwrap();
-        let field = visualize(WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
+        let field = visualize(ethereum::MAINNET, WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
         let (title, subtitle, fields) = labeled(&field);
         assert_eq!(title, "Validator Partial Withdrawal");
         assert_eq!(
             subtitle,
-            format!("Withdraw 0.005720575 ETH (5720575 gwei) from validator 0x{PUBKEY_A}")
+            format!("Withdraw up to 0.005720575 ETH (5720575 gwei) from validator 0x{PUBKEY_A}")
         );
         assert_eq!(get(&fields, "Validator Pubkey"), format!("0x{PUBKEY_A}"));
         assert_eq!(get(&fields, "Request"), "Partial withdrawal");
-        assert_eq!(get(&fields, "Amount"), "0.005720575 ETH");
-        assert_eq!(get(&fields, "Amount (gwei)"), "5720575");
+        assert_eq!(get(&fields, "Requested Amount (up to)"), "0.005720575 ETH");
+        assert_eq!(get(&fields, "Requested Amount (up to, gwei)"), "5720575");
+        assert!(get(&fields, "Note").contains("0x02"));
     }
 
     #[test]
     fn whole_eth_amount_has_no_trailing_zeros() {
         let calldata = hex::decode(format!("{PUBKEY_A}{:016x}", 32_000_000_000u64)).unwrap();
-        let (_, _, fields) = labeled(&visualize(WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap());
-        assert_eq!(get(&fields, "Amount"), "32 ETH");
+        let (_, _, fields) = labeled(
+            &visualize(ethereum::MAINNET, WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap(),
+        );
+        assert_eq!(get(&fields, "Requested Amount (up to)"), "32 ETH");
     }
 
     #[test]
     fn zero_amount_is_full_exit() {
         let calldata = hex::decode(format!("{PUBKEY_A}0000000000000000")).unwrap();
-        let field = visualize(WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
+        let field = visualize(ethereum::MAINNET, WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
         let (title, subtitle, fields) = labeled(&field);
         assert_eq!(title, "Validator Full Exit");
         assert_eq!(subtitle, format!("Full exit of validator 0x{PUBKEY_A}"));
         assert_eq!(get(&fields, "Request"), "Full exit");
-        assert!(fields.iter().all(|(l, _)| !l.starts_with("Amount")));
+        assert!(fields.iter().all(|(l, _)| !l.contains("Amount")));
         assert!(!serde_json::to_string(&field).unwrap().contains("0 ETH"));
     }
 
     #[test]
     fn consolidation_between_validators() {
         let calldata = hex::decode(format!("{PUBKEY_A}{PUBKEY_B}")).unwrap();
-        let (title, _, fields) =
-            labeled(&visualize(CONSOLIDATION_REQUEST_PREDEPLOY, &calldata).unwrap());
+        let (title, _, fields) = labeled(
+            &visualize(
+                ethereum::MAINNET,
+                CONSOLIDATION_REQUEST_PREDEPLOY,
+                &calldata,
+            )
+            .unwrap(),
+        );
         assert_eq!(title, "Validator Consolidation");
         assert_eq!(
             get(&fields, "Source Validator Pubkey"),
@@ -202,13 +239,35 @@ mod tests {
             get(&fields, "Target Validator Pubkey"),
             format!("0x{PUBKEY_B}")
         );
+        assert!(get(&fields, "Request").contains("up to its effective balance"));
+        assert!(get(&fields, "Note").contains("target validator"));
+    }
+
+    #[test]
+    fn only_decoded_on_beacon_chains() {
+        let withdrawal = hex::decode(format!("{PUBKEY_A}00000000005749ff")).unwrap();
+        let consolidation = hex::decode(format!("{PUBKEY_A}{PUBKEY_B}")).unwrap();
+        for chain_id in BEACON_CHAIN_IDS {
+            assert!(visualize(chain_id, WITHDRAWAL_REQUEST_PREDEPLOY, &withdrawal).is_some());
+            assert!(visualize(chain_id, CONSOLIDATION_REQUEST_PREDEPLOY, &consolidation).is_some());
+        }
+        for chain_id in [42161, 137, 8453, 10, 56, 100, 43114] {
+            assert!(visualize(chain_id, WITHDRAWAL_REQUEST_PREDEPLOY, &withdrawal).is_none());
+            assert!(visualize(chain_id, CONSOLIDATION_REQUEST_PREDEPLOY, &consolidation).is_none());
+        }
     }
 
     #[test]
     fn consolidation_to_self_is_switch_to_compounding() {
         let calldata = hex::decode(format!("{PUBKEY_A}{PUBKEY_A}")).unwrap();
-        let (title, _, fields) =
-            labeled(&visualize(CONSOLIDATION_REQUEST_PREDEPLOY, &calldata).unwrap());
+        let (title, _, fields) = labeled(
+            &visualize(
+                ethereum::MAINNET,
+                CONSOLIDATION_REQUEST_PREDEPLOY,
+                &calldata,
+            )
+            .unwrap(),
+        );
         assert_eq!(title, "Switch to Compounding Credentials");
         assert_eq!(get(&fields, "Validator Pubkey"), format!("0x{PUBKEY_A}"));
         assert!(fields.iter().all(|(l, _)| !l.contains("Target")));
@@ -227,7 +286,11 @@ mod tests {
             (Address::repeat_byte(0x11), &withdrawal[..]),
             (Address::repeat_byte(0x11), &consolidation[..]),
         ] {
-            assert!(visualize(to, input).is_none(), "{to} {}", input.len());
+            assert!(
+                visualize(ethereum::MAINNET, to, input).is_none(),
+                "{to} {}",
+                input.len()
+            );
         }
     }
 }
