@@ -107,6 +107,7 @@
               "chains/sui",
               "chains/tron",
               "chains/bitcoin",
+              "chains/cosmos",
               "chains/near",
               "chains/zcash"
             ]
