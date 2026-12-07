@@ -14,11 +14,14 @@
 //! - `fields` holds one entry per scalar value. Its name is the dotted path from
 //!   the action's root, with list positions as segments
 //!   (`perpDeploy` → `setSubDeployers.subDeployers.0.user`). The action's `type`
-//!   is in `action_type`, not in `fields`. An empty list or object adds no entry.
+//!   is in `action_type`, not in `fields`.
+//! - Every list also has its own entry, before its elements, with `data_type`
+//!   `list` and its length as the value, so an empty list is visible.
 //! - Every value is the signed value, never a display string: strings and
 //!   addresses as signed (case included), integers in base 10, booleans as
 //!   `true` or `false`. A `null` has `data_type` `null` and an empty value.
-//! - `data_type` is `string`, `address`, `uint64`, `int64`, `bool` or `null`.
+//! - `data_type` is `string`, `address`, `uint64`, `int64`, `bool`, `null` or
+//!   `list`. An action holding a map, a float or bytes is refused.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -33,6 +36,8 @@ use crate::user_signed::FieldValue;
 /// Version of the `HyperliquidIntermediateOutput` Borsh schema. Bump on ANY
 /// change to the shape below or to the encoding rules in the module docs.
 pub const HYPERLIQUID_INTERMEDIATE_SCHEMA_VERSION: u16 = 1;
+
+const L1_CHAIN_ID: u64 = 1337;
 
 /// `kind` of an L1 action.
 pub const KIND_L1: &str = "l1";
@@ -50,6 +55,9 @@ pub struct HyperliquidIntermediateOutput {
     /// L1: `Mainnet` or `Testnet`, from the signed `Agent.source`.
     /// User-signed: the signed `hyperliquidChain`.
     pub network: String,
+    /// The EIP-712 domain `chainId` the action is signed under: always 1337
+    /// for L1, the request's domain for a user-signed action.
+    pub chain_id: u64,
     /// L1: the action's `type`. User-signed: the EIP-712 primary type without
     /// its `HyperliquidTransaction:` prefix.
     pub action_type: String,
@@ -127,6 +135,7 @@ fn l1_output(req: &L1Request) -> Result<HyperliquidIntermediateOutput, String> {
         schema_version: HYPERLIQUID_INTERMEDIATE_SCHEMA_VERSION,
         kind: KIND_L1.to_string(),
         network: if req.mainnet() { "Mainnet" } else { "Testnet" }.to_string(),
+        chain_id: L1_CHAIN_ID,
         action_type: req.action_type().to_string(),
         variant,
         nonce: req.nonce(),
@@ -163,34 +172,35 @@ fn unsupported(what: &str) -> String {
 }
 
 fn user_signed_output(req: &UserSignedRequest) -> Result<HyperliquidIntermediateOutput, String> {
-    let mut network = String::new();
+    let refuse = |why: &str| unsupported(&format!("{} {why}", req.spec_name()));
+    let mut network = None;
     let mut nonce = None;
-    let fields = req
-        .fields()
-        .iter()
-        .map(|(name, value)| {
-            match (*name, value) {
-                ("hyperliquidChain", FieldValue::Str(chain)) => network.clone_from(chain),
-                ("nonce" | "time", FieldValue::U64(v)) => nonce = Some(*v),
-                _ => {}
+    let mut fields = Vec::with_capacity(req.fields().len());
+    for (name, value) in req.fields() {
+        match (*name, value) {
+            ("hyperliquidChain", FieldValue::Str(chain)) => network = Some(chain.clone()),
+            ("nonce" | "time", FieldValue::U64(v)) => {
+                if nonce.replace(*v).is_some() {
+                    return Err(refuse("with both nonce and time"));
+                }
             }
-            match value {
-                FieldValue::Str(v) => string(name, v),
-                FieldValue::Address(v) => address(name, v),
-                FieldValue::U64(v) => uint(name, *v),
-                FieldValue::Bool(v) => boolean(name, *v),
-            }
-        })
-        .collect();
-    let nonce =
-        nonce.ok_or_else(|| unsupported(&format!("{} without a nonce", req.spec_name())))?;
+            _ => {}
+        }
+        fields.push(match value {
+            FieldValue::Str(v) => string(name, v),
+            FieldValue::Address(v) => address(name, v),
+            FieldValue::U64(v) => uint(name, *v),
+            FieldValue::Bool(v) => boolean(name, *v),
+        });
+    }
     Ok(HyperliquidIntermediateOutput {
         schema_version: HYPERLIQUID_INTERMEDIATE_SCHEMA_VERSION,
         kind: KIND_USER_SIGNED.to_string(),
-        network,
+        network: network.ok_or_else(|| refuse("without hyperliquidChain"))?,
+        chain_id: req.chain_id(),
         action_type: req.spec_name().to_string(),
         variant: String::new(),
-        nonce,
+        nonce: nonce.ok_or_else(|| refuse("without a nonce"))?,
         vault_address: String::new(),
         expires_after: String::new(),
         fields,

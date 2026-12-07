@@ -85,7 +85,20 @@ impl<'a> Flattener<'a> {
             flat: self.flat,
             path: self.path,
             index: 0,
-            key: None,
+            marker: None,
+        }
+    }
+
+    fn list(self) -> Compound<'a> {
+        let marker = self.flat.leaves.len();
+        self.flat.leaves.push(Leaf {
+            path: self.path.clone(),
+            data_type: "list",
+            value: String::new(),
+        });
+        Compound {
+            marker: Some(marker),
+            ..self.compound()
         }
     }
 
@@ -104,7 +117,7 @@ impl<'a> ser::Serializer for Flattener<'a> {
     type SerializeTuple = Compound<'a>;
     type SerializeTupleStruct = Compound<'a>;
     type SerializeTupleVariant = Impossible<(), Error>;
-    type SerializeMap = Compound<'a>;
+    type SerializeMap = Impossible<(), Error>;
     type SerializeStruct = Compound<'a>;
     type SerializeStructVariant = Impossible<(), Error>;
 
@@ -214,15 +227,15 @@ impl<'a> ser::Serializer for Flattener<'a> {
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Compound<'a>, Error> {
-        Ok(self.compound())
+        Ok(self.list())
     }
 
     fn serialize_tuple(self, _: usize) -> Result<Compound<'a>, Error> {
-        Ok(self.compound())
+        Ok(self.list())
     }
 
     fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Compound<'a>, Error> {
-        Ok(self.compound())
+        Ok(self.list())
     }
 
     fn serialize_tuple_variant(
@@ -235,8 +248,8 @@ impl<'a> ser::Serializer for Flattener<'a> {
         Err(self.refuse("a tuple variant"))
     }
 
-    fn serialize_map(self, _: Option<usize>) -> Result<Compound<'a>, Error> {
-        Ok(self.compound())
+    fn serialize_map(self, _: Option<usize>) -> Result<Impossible<(), Error>, Error> {
+        Err(self.refuse("a map"))
     }
 
     fn serialize_struct(self, _: &'static str, _: usize) -> Result<Compound<'a>, Error> {
@@ -258,7 +271,7 @@ struct Compound<'a> {
     flat: &'a mut Flat,
     path: String,
     index: usize,
-    key: Option<String>,
+    marker: Option<usize>,
 }
 
 impl Compound<'_> {
@@ -266,6 +279,15 @@ impl Compound<'_> {
         let segment = self.index.to_string();
         self.index += 1;
         self.member(&segment, value)
+    }
+
+    fn close(self) -> Result<(), Error> {
+        if let Some(i) = self.marker
+            && let Some(leaf) = self.flat.leaves.get_mut(i)
+        {
+            leaf.value = self.index.to_string();
+        }
+        Ok(())
     }
 
     fn member<T: Serialize + ?Sized>(&mut self, segment: &str, value: &T) -> Result<(), Error> {
@@ -288,7 +310,7 @@ impl ser::SerializeSeq for Compound<'_> {
     }
 
     fn end(self) -> Result<(), Error> {
-        Ok(())
+        self.close()
     }
 }
 
@@ -301,7 +323,7 @@ impl ser::SerializeTuple for Compound<'_> {
     }
 
     fn end(self) -> Result<(), Error> {
-        Ok(())
+        self.close()
     }
 }
 
@@ -314,7 +336,7 @@ impl ser::SerializeTupleStruct for Compound<'_> {
     }
 
     fn end(self) -> Result<(), Error> {
-        Ok(())
+        self.close()
     }
 }
 
@@ -333,163 +355,6 @@ impl ser::SerializeStruct for Compound<'_> {
     fn end(self) -> Result<(), Error> {
         Ok(())
     }
-}
-
-impl ser::SerializeMap for Compound<'_> {
-    type Ok = ();
-    type Error = Error;
-
-    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        self.key = Some(key.serialize(KeySerializer)?);
-        Ok(())
-    }
-
-    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        let key = self
-            .key
-            .take()
-            .ok_or_else(|| Error("map value without a key".to_string()))?;
-        self.member(&key, value)
-    }
-
-    fn end(self) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
-struct KeySerializer;
-
-impl ser::Serializer for KeySerializer {
-    type Ok = String;
-    type Error = Error;
-    type SerializeSeq = Impossible<String, Error>;
-    type SerializeTuple = Impossible<String, Error>;
-    type SerializeTupleStruct = Impossible<String, Error>;
-    type SerializeTupleVariant = Impossible<String, Error>;
-    type SerializeMap = Impossible<String, Error>;
-    type SerializeStruct = Impossible<String, Error>;
-    type SerializeStructVariant = Impossible<String, Error>;
-
-    fn serialize_str(self, v: &str) -> Result<String, Error> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_bool(self, _: bool) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_i8(self, _: i8) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_i16(self, _: i16) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_i32(self, _: i32) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_i64(self, _: i64) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_u8(self, _: u8) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_u16(self, _: u16) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_u32(self, _: u32) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_u64(self, _: u64) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_f32(self, _: f32) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_f64(self, _: f64) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_char(self, _: char) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_bytes(self, _: &[u8]) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_none(self) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_some<T: Serialize + ?Sized>(self, _: &T) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_unit(self) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
-    ) -> Result<String, Error> {
-        Ok(variant.to_string())
-    }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<String, Error> {
-        value.serialize(self)
-    }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> Result<String, Error> {
-        Err(key_error())
-    }
-    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Error> {
-        Err(key_error())
-    }
-    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Error> {
-        Err(key_error())
-    }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleStruct, Error> {
-        Err(key_error())
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleVariant, Error> {
-        Err(key_error())
-    }
-    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Error> {
-        Err(key_error())
-    }
-    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Self::SerializeStruct, Error> {
-        Err(key_error())
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStructVariant, Error> {
-        Err(key_error())
-    }
-}
-
-fn key_error() -> Error {
-    Error("map keys must be strings".to_string())
 }
 
 #[cfg(test)]
@@ -516,10 +381,29 @@ mod tests {
     }
 
     #[test]
-    fn map_entries_are_named_by_their_keys() {
-        let map: std::collections::BTreeMap<&str, u64> = [("a", 1), ("b", 2)].into();
-        let flat = flatten(&map).unwrap();
-        let paths: Vec<&str> = flat.leaves.iter().map(|l| l.path.as_str()).collect();
-        assert_eq!(paths, ["a", "b"]);
+    fn a_map_is_refused() {
+        let map: std::collections::BTreeMap<&str, u64> = [("a", 1)].into();
+        let err = flatten(&map).unwrap_err();
+        assert!(err.contains("a map"), "{err}");
+    }
+
+    #[test]
+    fn a_list_records_its_length_before_its_elements() {
+        let value: (Vec<u64>, Vec<u64>) = (vec![7], Vec::new());
+        let flat = flatten(&value).unwrap();
+        let leaves: Vec<(&str, &str, &str)> = flat
+            .leaves
+            .iter()
+            .map(|l| (l.path.as_str(), l.data_type, l.value.as_str()))
+            .collect();
+        assert_eq!(
+            leaves,
+            [
+                ("", "list", "2"),
+                ("0", "list", "1"),
+                ("0.0", "uint64", "7"),
+                ("1", "list", "0"),
+            ]
+        );
     }
 }

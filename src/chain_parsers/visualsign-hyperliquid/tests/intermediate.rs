@@ -14,7 +14,7 @@ use visualsign_hyperliquid::intermediate::{
 
 const NONCE: u64 = 1_761_091_200_000;
 const OPERATOR: &str = "0x00000000000000000000000000000000000000aa";
-const GOLDEN_HALT_TRADING: &str = "0100020000006c3107000000546573746e65740a000000706572704465706c6f790b00000068616c7454726164696e67002437099a0100000000000000000000020000001000000068616c7454726164696e672e636f696e06000000737472696e67080000006162633a544553541400000068616c7454726164696e672e697348616c74656404000000626f6f6c0400000074727565";
+const GOLDEN_HALT_TRADING: &str = "0100020000006c3107000000546573746e657439050000000000000a000000706572704465706c6f790b00000068616c7454726164696e67002437099a0100000000000000000000020000001000000068616c7454726164696e672e636f696e06000000737472696e67080000006162633a544553541400000068616c7454726164696e672e697348616c74656404000000626f6f6c0400000074727565";
 
 fn l1_envelope(action: &str) -> String {
     l1_envelope_with(action, None, None)
@@ -43,16 +43,8 @@ fn l1_envelope_with(action: &str, vault: Option<&str>, expires_after: Option<u64
 }
 
 fn vector(name: &str) -> String {
-    let raw = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/vectors/vectors.json"
-    ))
-    .unwrap();
-    let file: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    file["vectors"]
-        .as_array()
-        .unwrap()
-        .iter()
+    vectors()
+        .into_iter()
         .find(|v| v["name"] == name)
         .unwrap_or_else(|| panic!("no vector {name}"))["unsignedPayload"]
         .as_str()
@@ -94,6 +86,7 @@ fn halt_trading_carries_the_signed_fields() {
     assert_eq!(out.schema_version, HYPERLIQUID_INTERMEDIATE_SCHEMA_VERSION);
     assert_eq!(out.kind, "l1");
     assert_eq!(out.network, "Testnet");
+    assert_eq!(out.chain_id, 1337);
     assert_eq!(out.action_type, "perpDeploy");
     assert_eq!(out.variant, "haltTrading");
     assert_eq!(out.nonce, NONCE);
@@ -162,6 +155,7 @@ fn set_sub_deployers_indexes_each_grant() {
         out.fields,
         fields(&[
             ("setSubDeployers.dex", "string", "abc"),
+            ("setSubDeployers.subDeployers", "list", "2"),
             (
                 "setSubDeployers.subDeployers.0.variant",
                 "string",
@@ -263,7 +257,6 @@ fn every_l1_vector_rebuilds_to_its_signed_action() {
         let mut signed = envelope["action"].clone();
         let action_type = signed["type"].as_str().unwrap().to_string();
         signed.as_object_mut().unwrap().remove("type");
-        prune_empty(&mut signed);
         let out = output(payload);
         assert_eq!(out.kind, "l1", "{name}");
         assert_eq!(out.action_type, action_type, "{name}");
@@ -297,6 +290,51 @@ fn every_l1_vector_rebuilds_to_its_signed_action() {
 }
 
 #[test]
+fn a_trailing_empty_list_changes_the_output() {
+    let base = r#"{"type":"perpDeploy","setOracle":{"dex":"abc","oraclePxs":[["abc:QRS","3.3"]],"markPxs":[[["abc:QRS","3.29"]]],"externalPerpPxs":[]}}"#;
+    let longer = r#"{"type":"perpDeploy","setOracle":{"dex":"abc","oraclePxs":[["abc:QRS","3.3"]],"markPxs":[[["abc:QRS","3.29"]],[]],"externalPerpPxs":[]}}"#;
+    let base = output(&l1_envelope(base));
+    let longer = output(&l1_envelope(longer));
+    assert_ne!(base.fields, longer.fields);
+    let field = |out: &HyperliquidIntermediateOutput, name: &str| {
+        out.fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| (f.data_type.clone(), f.value.clone()))
+    };
+    assert_eq!(
+        field(&base, "setOracle.markPxs"),
+        Some(("list".into(), "1".into()))
+    );
+    assert_eq!(
+        field(&longer, "setOracle.markPxs"),
+        Some(("list".into(), "2".into()))
+    );
+    assert_eq!(
+        field(&longer, "setOracle.markPxs.1"),
+        Some(("list".into(), "0".into()))
+    );
+    assert_eq!(
+        field(&base, "setOracle.externalPerpPxs"),
+        Some(("list".into(), "0".into()))
+    );
+}
+
+#[test]
+fn the_signing_domain_chain_id_is_carried() {
+    let payload = vector("user_send_asset");
+    let mut other: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    other["typedData"]["domain"]["chainId"] = 42161.into();
+    other["typedData"]["message"]["signatureChainId"] = "0xa4b1".into();
+    let a = output(&payload);
+    let b = output(&other.to_string());
+    assert_eq!(a.chain_id, 421614);
+    assert_eq!(b.chain_id, 42161);
+    assert_eq!(a.fields.len(), b.fields.len());
+    assert_ne!(borsh::to_vec(&a).unwrap(), borsh::to_vec(&b).unwrap());
+}
+
+#[test]
 fn a_negative_margin_change_is_int64() {
     let out = output(&l1_envelope(
         r#"{"type":"updateIsolatedMargin","asset":3,"isBuy":true,"ntli":-1000000}"#,
@@ -321,20 +359,6 @@ fn vectors() -> Vec<serde_json::Value> {
     file["vectors"].as_array().unwrap().clone()
 }
 
-fn prune_empty(value: &mut serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Object(map) => {
-            map.retain(|_, v| !prune_empty(v));
-            map.is_empty()
-        }
-        serde_json::Value::Array(items) => {
-            let empty: Vec<bool> = items.iter_mut().map(prune_empty).collect();
-            empty.into_iter().all(|e| e)
-        }
-        _ => false,
-    }
-}
-
 fn rebuild(fields: &[HyperliquidIntermediateField]) -> serde_json::Value {
     let mut root = serde_json::Value::Object(serde_json::Map::new());
     for f in fields {
@@ -344,6 +368,10 @@ fn rebuild(fields: &[HyperliquidIntermediateField]) -> serde_json::Value {
             "int64" => f.value.parse::<i64>().unwrap().into(),
             "bool" => serde_json::Value::Bool(f.value == "true"),
             "null" => serde_json::Value::Null,
+            "list" => {
+                let len = f.value.parse::<usize>().unwrap();
+                serde_json::Value::Array(vec![serde_json::Value::Null; len])
+            }
             other => panic!("unknown data_type {other}"),
         };
         let mut node = &mut root;
@@ -377,14 +405,8 @@ fn rebuild(fields: &[HyperliquidIntermediateField]) -> serde_json::Value {
 
 #[test]
 fn every_user_signed_vector_emits_its_message_fields() {
-    let raw = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/vectors/vectors.json"
-    ))
-    .unwrap();
-    let file: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let mut checked = 0;
-    for v in file["vectors"].as_array().unwrap() {
+    for v in vectors() {
         let name = v["name"].as_str().unwrap();
         if !name.starts_with("user_") {
             continue;
@@ -394,6 +416,11 @@ fn every_user_signed_vector_emits_its_message_fields() {
         let message = &envelope["typedData"]["message"];
         let out = output(payload);
         assert_eq!(out.kind, "userSigned", "{name}");
+        assert_eq!(
+            out.chain_id,
+            envelope["typedData"]["domain"]["chainId"].as_u64().unwrap(),
+            "{name}"
+        );
         assert!(!out.fields.is_empty(), "{name}");
         for f in &out.fields {
             let signed = &message[f.name.as_str()];
