@@ -11,6 +11,7 @@ use std::sync::Arc;
 use alloy_dyn_abi::{DynSolType, DynSolValue, Specifier};
 use alloy_json_abi::{Function, JsonAbi};
 
+use visualsign::encodings::escape_display_text;
 use visualsign::{
     AnnotatedPayloadField, SignablePayloadField, SignablePayloadFieldCommon,
     SignablePayloadFieldListLayout, SignablePayloadFieldPreviewLayout, SignablePayloadFieldTextV2,
@@ -20,6 +21,12 @@ use crate::registry::ContractRegistry;
 
 /// Formats a DynSolValue into a human-readable string
 fn format_dyn_sol_value(value: &DynSolValue) -> String {
+    format_value(value, false)
+}
+
+/// Inside a composite, strings are quoted (with `"` escaped) so their content
+/// can't pose as a separator or a sibling field.
+fn format_value(value: &DynSolValue, nested: bool) -> String {
     match value {
         DynSolValue::Address(addr) => format!("{addr:?}"),
         DynSolValue::Uint(val, _bits) => val.to_string(),
@@ -27,21 +34,18 @@ fn format_dyn_sol_value(value: &DynSolValue) -> String {
         DynSolValue::Bool(b) => b.to_string(),
         DynSolValue::Bytes(bytes) => format!("0x{}", hex::encode(bytes)),
         DynSolValue::FixedBytes(bytes, _size) => format!("0x{}", hex::encode(bytes)),
-        DynSolValue::String(s) => s.clone(),
+        DynSolValue::String(s) if nested => {
+            format!("\"{}\"", escape_display_text(s).replace('"', "%22"))
+        }
+        DynSolValue::String(s) => escape_display_text(s),
         DynSolValue::Array(values) | DynSolValue::FixedArray(values) => {
-            if values.is_empty() {
-                "[]".to_string()
-            } else {
-                let formatted: Vec<String> = values.iter().map(format_dyn_sol_value).collect();
-                format!("[{}]", formatted.join(", "))
-            }
+            format!("[{}]", format_items(values))
         }
-        DynSolValue::Tuple(values) => {
-            let formatted: Vec<String> = values.iter().map(format_dyn_sol_value).collect();
-            format!("({})", formatted.join(", "))
-        }
+        DynSolValue::Tuple(values) => format!("({})", format_items(values)),
         DynSolValue::Function(func) => format!("0x{}", hex::encode(func.0)),
         // EIP-712 struct: render like a tuple, with field names where known.
+        // The struct name comes from the ABI's free-form `internalType`, so it
+        // is shown only when it is an identifier.
         DynSolValue::CustomStruct {
             name,
             prop_names,
@@ -51,13 +55,33 @@ fn format_dyn_sol_value(value: &DynSolValue) -> String {
                 .iter()
                 .enumerate()
                 .map(|(i, v)| match prop_names.get(i) {
-                    Some(prop) => format!("{prop}: {}", format_dyn_sol_value(v)),
-                    None => format_dyn_sol_value(v),
+                    Some(prop) if is_identifier(prop) => {
+                        format!("{prop}: {}", format_value(v, true))
+                    }
+                    _ => format_value(v, true),
                 })
                 .collect();
+            let name = if is_identifier(name) {
+                name.as_str()
+            } else {
+                ""
+            };
             format!("{name}({})", formatted.join(", "))
         }
     }
+}
+
+fn format_items(values: &[DynSolValue]) -> String {
+    let formatted: Vec<String> = values.iter().map(|v| format_value(v, true)).collect();
+    formatted.join(", ")
+}
+
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 /// Decodes function calls using a JSON ABI
@@ -450,7 +474,10 @@ mod tests {
                 DynSolValue::Uint(U256::from(7u8), 8),
             ],
         };
-        assert_eq!(format_dyn_sol_value(&value), "Person(name: Cow, age: 7)");
+        assert_eq!(
+            format_dyn_sol_value(&value),
+            r#"Person(name: "Cow", age: 7)"#
+        );
 
         // Nested in an array, and a struct with more values than names: every
         // value is still shown.
@@ -463,5 +490,172 @@ mod tests {
             ],
         }]);
         assert_eq!(format_dyn_sol_value(&nested), "[P(x: true, 2)]");
+    }
+
+    #[test]
+    fn string_in_struct_cannot_fake_a_sibling_field() {
+        const ABI: &str = r#"[{"type":"function","name":"pay","stateMutability":"nonpayable","outputs":[],
+            "inputs":[{"name":"p","type":"tuple","internalType":"struct Payment","components":[
+                {"name":"memo","type":"string"},
+                {"name":"to","type":"address"}]}]}]"#;
+        let fake = Address::repeat_byte(0x11);
+        let real = Address::repeat_byte(0xee);
+        let (_, fields) = visualize_text_fields(
+            ABI,
+            &[DynSolValue::Tuple(vec![
+                DynSolValue::String(format!("invoice 42\", to: {fake:?}\nx")),
+                DynSolValue::Address(real),
+            ])],
+        );
+        assert_eq!(
+            fields[0].1,
+            format!(r#"Payment(memo: "invoice 42%22, to: {fake:?}%0Ax", to: {real:?})"#)
+        );
+    }
+
+    #[test]
+    fn top_level_string_is_escaped() {
+        const ABI: &str = r#"[{"type":"function","name":"note","stateMutability":"nonpayable","outputs":[],
+            "inputs":[{"name":"text","type":"string"}]}]"#;
+        let (_, fields) = visualize_text_fields(ABI, &[DynSolValue::String("a\nb%".to_string())]);
+        assert_eq!(fields, [("text".to_string(), "a%0Ab%25".to_string())]);
+    }
+
+    #[test]
+    fn non_identifier_struct_name_is_dropped() {
+        const ABI: &str = r#"[{"type":"function","name":"refund","stateMutability":"nonpayable","outputs":[],
+            "inputs":[{"name":"r","type":"tuple",
+                "internalType":"struct Refund to 0x1111 (verified)\nRecipient","components":[
+                {"name":"to","type":"address"}]}]}]"#;
+        let to = Address::repeat_byte(0x22);
+        let (_, fields) =
+            visualize_text_fields(ABI, &[DynSolValue::Tuple(vec![DynSolValue::Address(to)])]);
+        assert_eq!(fields[0].1, format!("(to: {to:?})"));
+    }
+
+    #[test]
+    fn empty_component_names_render_positionally() {
+        const ABI: &str = r#"[{"type":"function","name":"f","stateMutability":"nonpayable","outputs":[],
+            "inputs":[{"name":"s","type":"tuple","internalType":"struct S","components":[
+                {"name":"","type":"address"},
+                {"name":"n","type":"uint8"}]}]}]"#;
+        let a = Address::repeat_byte(0x33);
+        let (_, fields) = visualize_text_fields(
+            ABI,
+            &[DynSolValue::Tuple(vec![
+                DynSolValue::Address(a),
+                DynSolValue::Uint(U256::from(5u8), 8),
+            ])],
+        );
+        assert_eq!(fields[0].1, format!("S({a:?}, n: 5)"));
+    }
+
+    #[test]
+    fn decodes_layerzero_oft_send() {
+        // LayerZero OFT v2 send, with the dynamic SendParam struct.
+        const ABI: &str = r#"[{"type":"function","name":"send","stateMutability":"payable",
+            "inputs":[
+                {"name":"_sendParam","type":"tuple","internalType":"struct SendParam","components":[
+                    {"name":"dstEid","type":"uint32","internalType":"uint32"},
+                    {"name":"to","type":"bytes32","internalType":"bytes32"},
+                    {"name":"amountLD","type":"uint256","internalType":"uint256"},
+                    {"name":"minAmountLD","type":"uint256","internalType":"uint256"},
+                    {"name":"extraOptions","type":"bytes","internalType":"bytes"},
+                    {"name":"composeMsg","type":"bytes","internalType":"bytes"},
+                    {"name":"oftCmd","type":"bytes","internalType":"bytes"}]},
+                {"name":"_fee","type":"tuple","internalType":"struct MessagingFee","components":[
+                    {"name":"nativeFee","type":"uint256","internalType":"uint256"},
+                    {"name":"lzTokenFee","type":"uint256","internalType":"uint256"}]},
+                {"name":"_refundAddress","type":"address","internalType":"address"}],
+            "outputs":[]}]"#;
+        let abi: JsonAbi = serde_json::from_str(ABI).unwrap();
+        assert_eq!(
+            abi.functions().next().unwrap().selector(),
+            [0xc7, 0xc7, 0xf5, 0xb3]
+        );
+        let to = alloy_primitives::B256::repeat_byte(0x44);
+        let refund = Address::repeat_byte(0x55);
+        let (subtitle, fields) = visualize_text_fields(
+            ABI,
+            &[
+                DynSolValue::Tuple(vec![
+                    DynSolValue::Uint(U256::from(30101u32), 32),
+                    DynSolValue::FixedBytes(to, 32),
+                    DynSolValue::Uint(U256::from(1_000_000u64), 256),
+                    DynSolValue::Uint(U256::from(990_000u64), 256),
+                    DynSolValue::Bytes(vec![0x00, 0x03]),
+                    DynSolValue::Bytes(vec![]),
+                    DynSolValue::Bytes(vec![]),
+                ]),
+                DynSolValue::Tuple(vec![
+                    DynSolValue::Uint(U256::from(12345u64), 256),
+                    DynSolValue::Uint(U256::ZERO, 256),
+                ]),
+                DynSolValue::Address(refund),
+            ],
+        );
+        assert_eq!(
+            subtitle,
+            "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)"
+        );
+        assert_eq!(
+            fields,
+            [
+                (
+                    "_sendParam".to_string(),
+                    format!(
+                        "SendParam(dstEid: 30101, to: {to}, amountLD: 1000000, minAmountLD: 990000, \
+                         extraOptions: 0x0003, composeMsg: 0x, oftCmd: 0x)"
+                    )
+                ),
+                (
+                    "_fee".to_string(),
+                    "MessagingFee(nativeFee: 12345, lzTokenFee: 0)".to_string()
+                ),
+                ("_refundAddress".to_string(), format!("{refund:?}")),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_eigenlayer_queue_withdrawals() {
+        // EigenLayer DelegationManager queueWithdrawals: an array of dynamic structs,
+        // with a contract-qualified internalType.
+        const ABI: &str = r#"[{"type":"function","name":"queueWithdrawals","stateMutability":"nonpayable",
+            "inputs":[{"name":"params","type":"tuple[]",
+                "internalType":"struct IDelegationManager.QueuedWithdrawalParams[]","components":[
+                {"name":"strategies","type":"address[]","internalType":"contract IStrategy[]"},
+                {"name":"shares","type":"uint256[]","internalType":"uint256[]"},
+                {"name":"withdrawer","type":"address","internalType":"address"}]}],
+            "outputs":[{"name":"","type":"bytes32[]","internalType":"bytes32[]"}]}]"#;
+        let abi: JsonAbi = serde_json::from_str(ABI).unwrap();
+        assert_eq!(
+            abi.functions().next().unwrap().selector(),
+            [0x0d, 0xd8, 0xdd, 0x02]
+        );
+        let strategy = Address::repeat_byte(0x66);
+        let withdrawer = Address::repeat_byte(0x77);
+        let (subtitle, fields) = visualize_text_fields(
+            ABI,
+            &[DynSolValue::Array(vec![DynSolValue::Tuple(vec![
+                DynSolValue::Array(vec![DynSolValue::Address(strategy)]),
+                DynSolValue::Array(vec![DynSolValue::Uint(U256::from(7u8), 256)]),
+                DynSolValue::Address(withdrawer),
+            ])])],
+        );
+        assert_eq!(
+            subtitle,
+            "queueWithdrawals((address[],uint256[],address)[])"
+        );
+        assert_eq!(
+            fields,
+            [(
+                "params".to_string(),
+                format!(
+                    "[QueuedWithdrawalParams(strategies: [{strategy:?}], shares: [7], \
+                     withdrawer: {withdrawer:?})]"
+                )
+            )]
+        );
     }
 }
