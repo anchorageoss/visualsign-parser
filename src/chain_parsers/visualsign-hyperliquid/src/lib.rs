@@ -17,8 +17,10 @@
 pub mod address;
 #[cfg(feature = "cli-plugin")]
 pub mod cli_plugin;
+mod flatten;
 pub mod hash;
 pub mod input;
+pub mod intermediate;
 pub mod l1;
 mod render;
 pub mod tx;
