@@ -349,6 +349,25 @@ fn test_account_list_of_a_later_build_keeps_generic_view() {
     }
 }
 
+/// An account after the IDL's last one leaves every fixed account in place, but the
+/// bundled IDL does not describe it: no vote is claimed and the account stays visible.
+#[test]
+fn test_trailing_account_keeps_generic_view() {
+    for (name, instruction_name) in [
+        ("cast_vote_split", "cast_vote"),
+        ("modify_vote_split", "modify_vote"),
+        ("cast_vote_override_for", "cast_vote_override"),
+        ("modify_vote_override_abstain", "modify_vote_override"),
+    ] {
+        let mut instruction = fixture(name);
+        let added = AccountMeta::new_readonly(Pubkey::new_unique(), false);
+        instruction.accounts.push(added);
+        let layout = render(&instruction);
+        assert_generic_view(&layout, instruction_name);
+        assert_accounts_by_position(&layout, &instruction);
+    }
+}
+
 #[test]
 fn test_fewer_accounts_than_the_idl_lists_keeps_generic_view() {
     let mut instruction = fixture("modify_vote_split");

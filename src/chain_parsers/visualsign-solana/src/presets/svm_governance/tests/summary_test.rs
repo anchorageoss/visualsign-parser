@@ -211,6 +211,27 @@ fn test_relayed_vote_keeps_default_title() {
     assert_eq!(preview_titles(&payload)[0], OVERRIDE_TITLE);
 }
 
+/// A vote with an account after the IDL's last one is not a vote the bundled IDL describes.
+#[test]
+fn test_vote_with_trailing_account_keeps_default_title() {
+    let mut vote = fixture("cast_vote_override_for");
+    let payer = vote.accounts[0].pubkey;
+    let added = Pubkey::new_unique();
+    vote.accounts
+        .push(solana_instruction::AccountMeta::new_readonly(added, false));
+
+    let payload = payload_for(&[vote], &payer);
+
+    assert_no_summary(&payload, "Solana Transaction");
+    let titles = preview_titles(&payload);
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "SVM Governance: cast_vote_override"),
+        "instruction keeps the generic view, got {titles:?}"
+    );
+}
+
 /// Two votes in one transaction are two actions.
 #[test]
 fn test_two_votes_keep_default_title() {

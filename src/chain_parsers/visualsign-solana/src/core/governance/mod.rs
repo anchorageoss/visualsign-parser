@@ -309,12 +309,12 @@ struct Vote<'a> {
 
 impl<'a> Vote<'a> {
     /// `None` for other instructions and anything not decoded as the profile describes
-    /// (short account list, another key in a fixed account, missing argument): generic view.
+    /// (account count not the IDL's, another key in a fixed account, missing argument).
     fn from_parsed(
         program: &'a GovernanceProgram,
         instruction: &ParsedInstruction,
     ) -> Option<Self> {
-        if !instruction.accounts_complete {
+        if !instruction.accounts_match_idl {
             return None;
         }
         let action = program.action(&instruction.instruction_name)?;
@@ -613,7 +613,13 @@ mod tests {
 
         let mut short = instruction("vote", [10_000, 0, 0], VOTER);
         short.accounts_complete = false;
+        short.accounts_match_idl = false;
         assert!(Vote::from_parsed(&PROGRAM, &short).is_none());
+
+        // An extra account after the IDL's last one keeps `accounts_complete` true.
+        let mut trailing = instruction("vote", [10_000, 0, 0], VOTER);
+        trailing.accounts_match_idl = false;
+        assert!(Vote::from_parsed(&PROGRAM, &trailing).is_none());
 
         let mut no_leaf = instruction("stake_vote", [10_000, 0, 0], VOTER);
         no_leaf.args.remove("leaf");

@@ -21,10 +21,11 @@ string arguments, such as a proposal's title and description, are escaped, not
 filtered.
 
 The bundled IDL is the `v0.6.0-40200` release, the build mainnet runs. A vote
-whose account list does not match that layout keeps the generic IDL view
-instead of a view with misnamed accounts. When the account count differs from
-the IDL's, the generic view lists the accounts by position instead of by IDL
-name.
+whose account list does not match that layout (another account count, also one
+extra account at the end, or another key where the layout fixes one) keeps the
+generic IDL view instead of a view with misnamed or missing accounts. When the
+account count differs from the IDL's, the generic view lists the accounts by
+position instead of by IDL name.
 
 The view comes from a new shared renderer, `core::governance`, for programs
 where the signer votes on a proposal with a ballot split across for, against
