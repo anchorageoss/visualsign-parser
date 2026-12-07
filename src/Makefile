@@ -111,6 +111,17 @@ fmt-check: check-preset-sources
 unused-deps:
 	cargo machete . ../tools/tvc-deploy
 
+.PHONY: licenses
+# Fails on any dependency, direct or transitive, whose license isn't on the
+# allowlist in deny.toml, so any GPL, LGPL or AGPL code is rejected. Needs
+# `cargo install cargo-deny --locked --version =0.22.2`. tools/tvc-deploy is
+# its own cargo workspace, so it's checked with the same config.
+licenses:
+	status=0; \
+	cargo deny --all-features check licenses || status=1; \
+	cargo deny --manifest-path ../tools/tvc-deploy/Cargo.toml --config deny.toml check licenses || status=1; \
+	exit $$status
+
 # shellcheck, pinned by digest. `lint-shell` always runs this image, locally
 # and in CI, so both apply the same rule set and nothing is installed on the
 # host. A `shellcheck` on PATH is never picked up implicitly: it may be a
