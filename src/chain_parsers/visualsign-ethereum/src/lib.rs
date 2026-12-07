@@ -680,10 +680,15 @@ fn convert_to_visual_sign_payload(
     let fee_symbol = networks::get_fee_paying_asset_symbol(chain_id);
     // Beacon request predeploys (EIP-7002/7251) are matched on chain id and
     // destination address, ahead of every registry, token and ABI path, and the tx
-    // value they receive is the request fee rather than an amount sent.
-    let beacon_request = transaction.to().and_then(|to| {
-        contracts::core::beacon_requests::visualize(chain_id, to, transaction.input())
-    });
+    // value they receive is the request fee rather than an amount sent. Only the
+    // chain id signed into the transaction counts: a pre-EIP-155 legacy tx carries
+    // none, so a metadata or default chain id must not unlock the decoder.
+    let beacon_request = transaction
+        .to()
+        .filter(|_| transaction.chain_id() == Some(chain_id))
+        .and_then(|to| {
+            contracts::core::beacon_requests::visualize(chain_id, to, transaction.input())
+        });
 
     let mut fields = vec![SignablePayloadField::TextV2 {
         common: SignablePayloadFieldCommon {
@@ -3031,6 +3036,33 @@ mod tests {
                 "{chain_id} {labels:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_beacon_request_not_decoded_for_chain_unbound_legacy_tx() {
+        let tx = TypedTransaction::Legacy(TxLegacy {
+            chain_id: None,
+            nonce: 0,
+            gas_price: 2_000_000_000,
+            gas_limit: 200_000,
+            to: alloy_primitives::TxKind::Call(
+                contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            ),
+            value: U256::from(1u8),
+            input: Bytes::from(hex::decode(HOODI_WITHDRAWAL_CALLDATA).unwrap()),
+        });
+        let payload = EthereumVisualSignConverter::new()
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap();
+        let labels = field_labels(&payload);
+        assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.contains("Validator")),
+            "{labels:?}"
+        );
     }
 
     #[test]
