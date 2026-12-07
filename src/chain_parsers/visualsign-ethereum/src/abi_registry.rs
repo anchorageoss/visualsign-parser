@@ -11,8 +11,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use alloy_json_abi::{AbiItem, JsonAbi};
-use alloy_primitives::Address;
+use alloy_json_abi::{AbiItem, Function, JsonAbi, Param, StateMutability};
+use alloy_primitives::{Address, Selector};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
+use visualsign::encodings::escape_display_text;
 
 /// Type alias for chain ID
 pub type ChainId = u64;
@@ -51,32 +55,60 @@ struct AddressMapping {
 /// `stateMutability`, or a second constructor. A strict parse drops the whole
 /// ABI for any of these, so every call renders as raw calldata. Instead, an
 /// empty `stateMutability` is treated as absent (it does not affect the
-/// selector), duplicate constructors keep the first, and any other bad entry is
-/// skipped and described in the returned list.
+/// selector), duplicate constructors, fallbacks and receives keep the first,
+/// and any other bad entry is skipped. Every dropped entry is described in the
+/// returned list.
 ///
-/// Fails if the input is not a JSON array, or if it has entries and none parse.
+/// A skipped function must not let another function with the same selector
+/// decode its calls, so kept functions sharing a skipped function's selector
+/// are dropped too.
+///
+/// Fails if the input is not a JSON array, if it has entries and none parse, or
+/// if a skipped function's selector cannot be computed.
 pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), String> {
     if let Ok(abi) = serde_json::from_str::<JsonAbi>(abi_json) {
         return Ok((abi, Vec::new()));
     }
-    let entries: Vec<serde_json::Value> =
+    let entries: Vec<&RawValue> =
         serde_json::from_str(abi_json).map_err(|e| format!("ABI is not a JSON array: {e}"))?;
     let total = entries.len();
     let mut skipped = Vec::new();
     let mut items = Vec::with_capacity(total);
-    for (i, mut entry) in entries.into_iter().enumerate() {
-        if let Some(obj) = entry.as_object_mut()
-            && obj.get("stateMutability").and_then(|v| v.as_str()) == Some("")
-        {
-            obj.remove("stateMutability");
-        }
+    let mut skipped_selectors = BTreeMap::new();
+    let (mut constructor, mut fallback, mut receive) = (false, false, false);
+    for (i, entry) in entries.into_iter().enumerate() {
+        let fields = serde_json::from_str::<RawFields>(entry.get()).ok();
         let describe = || {
-            let field = |k: &str| entry.get(k).and_then(|v| v.as_str()).unwrap_or("?");
+            let field = |k| fields.as_ref().and_then(|f| f.str(k)).unwrap_or("?".into());
             format!("entry {i} ({} {})", field("type"), field("name"))
         };
-        match serde_json::from_value::<AbiItem<'static>>(entry.clone()) {
+        let item = parse_abi_item(entry.get(), fields.as_ref());
+        let duplicate = match &item {
+            Ok(AbiItem::Constructor(_)) => std::mem::replace(&mut constructor, true),
+            Ok(AbiItem::Fallback(_)) => std::mem::replace(&mut fallback, true),
+            Ok(AbiItem::Receive(_)) => std::mem::replace(&mut receive, true),
+            _ => false,
+        };
+        match item {
+            Ok(_) if duplicate => skipped.push(escape_display_text(&format!(
+                "{}: duplicate, kept the first",
+                describe()
+            ))),
             Ok(item) => items.push(item),
-            Err(e) => skipped.push(format!("{}: {e}", describe())),
+            Err(e) => {
+                skipped.push(escape_display_text(&format!("{}: {e}", describe())));
+                if let Some(f) = &fields
+                    && f.is_function()
+                {
+                    let selector = f.selector().ok_or_else(|| {
+                        escape_display_text(&format!(
+                            "cannot compute the selector of skipped {}",
+                            describe()
+                        ))
+                    })?;
+                    skipped_selectors.insert(selector, i);
+                }
+            }
         }
     }
     if items.is_empty() && total > 0 {
@@ -85,7 +117,118 @@ pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), Strin
             skipped.join("; ")
         ));
     }
-    Ok((items.into_iter().collect(), skipped))
+    let mut abi: JsonAbi = items.into_iter().collect();
+    for functions in abi.functions.values_mut() {
+        functions.retain(|f| {
+            let Some(i) = skipped_selectors.get(&f.selector()) else {
+                return true;
+            };
+            skipped.push(escape_display_text(&format!(
+                "function {}: selector {} collides with skipped entry {i}",
+                f.signature(),
+                f.selector()
+            )));
+            false
+        });
+    }
+    abi.functions.retain(|_, functions| !functions.is_empty());
+    Ok((abi, skipped))
+}
+
+/// Parses one ABI entry, retrying with an empty `stateMutability` removed.
+fn parse_abi_item(
+    entry: &str,
+    fields: Option<&RawFields>,
+) -> Result<AbiItem<'static>, serde_json::Error> {
+    let err = match serde_json::from_str::<AbiItem<'static>>(entry) {
+        Ok(item) => return Ok(item),
+        Err(e) => e,
+    };
+    match fields.and_then(RawFields::without_empty_state_mutability) {
+        Some(json) => serde_json::from_str(&json),
+        None => Err(err),
+    }
+}
+
+/// An ABI entry's top-level fields in document order, duplicate keys kept, so
+/// a rebuilt entry still fails alloy's duplicate-field check.
+struct RawFields(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for RawFields {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldsVisitor;
+        impl<'de> Visitor<'de> for FieldsVisitor {
+            type Value = RawFields;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an ABI entry object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<RawFields, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                Ok(RawFields(fields))
+            }
+        }
+        deserializer.deserialize_map(FieldsVisitor)
+    }
+}
+
+impl RawFields {
+    fn values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a RawValue> {
+        self.0
+            .iter()
+            .filter(move |(k, _)| k == key)
+            .map(|(_, v)| v.as_ref())
+    }
+
+    /// The field's value when the key occurs exactly once.
+    fn unique<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let mut values = self.values(key);
+        let value = values.next()?;
+        if values.next().is_some() {
+            return None;
+        }
+        serde_json::from_str(value.get()).ok()
+    }
+
+    fn str(&self, key: &str) -> Option<String> {
+        self.values(key)
+            .find_map(|v| serde_json::from_str(v.get()).ok())
+    }
+
+    /// Whether any `type` field says `function`, so a skipped entry alloy might
+    /// have read as a function is never ignored.
+    fn is_function(&self) -> bool {
+        self.values("type")
+            .any(|v| serde_json::from_str::<String>(v.get()).is_ok_and(|t| t == "function"))
+    }
+
+    /// The selector of `name` plus `inputs`, when both occur once and parse.
+    fn selector(&self) -> Option<Selector> {
+        let function = Function {
+            name: self.unique("name")?,
+            inputs: self.unique::<Vec<Param>>("inputs")?,
+            outputs: Vec::new(),
+            state_mutability: StateMutability::NonPayable,
+        };
+        Some(function.selector())
+    }
+
+    /// The entry rebuilt without `"stateMutability": ""`, or `None` unless it
+    /// has exactly one `stateMutability` and it is empty.
+    fn without_empty_state_mutability(&self) -> Option<String> {
+        if !self.unique::<String>("stateMutability")?.is_empty() {
+            return None;
+        }
+        let kept = self
+            .0
+            .iter()
+            .filter(|(k, _)| k != "stateMutability")
+            .map(|(k, v)| Some(format!("{}:{}", serde_json::to_string(k).ok()?, v.get())))
+            .collect::<Option<Vec<_>>>()?;
+        Some(format!("{{{}}}", kept.join(",")))
+    }
 }
 
 /// Registry for compile-time embedded ABIs
@@ -332,16 +475,108 @@ mod tests {
         let names: Vec<&str> = abi.functions().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["deposit", "transfer"]);
         assert!(abi.constructor().unwrap().inputs.is_empty());
-        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
         assert!(
-            skipped[0].starts_with("entry 2 (event Upgraded)"),
+            skipped[0].starts_with("entry 1 (constructor ?): duplicate"),
             "{skipped:?}"
         );
-        assert!(skipped[1].starts_with("entry 5 (bogus ?)"), "{skipped:?}");
+        assert!(
+            skipped[1].starts_with("entry 2 (event Upgraded)"),
+            "{skipped:?}"
+        );
+        assert!(skipped[2].starts_with("entry 5 (bogus ?)"), "{skipped:?}");
 
         let mut registry = AbiRegistry::new();
         registry.register_abi("Messy", MESSY_ABI).unwrap();
         assert_eq!(registry.get_abi("Messy").unwrap().functions().count(), 2);
+    }
+
+    #[test]
+    fn test_lenient_parse_drops_functions_sharing_a_skipped_selector() {
+        // `many_msg_babbage(bytes1)` shares `transfer(address,uint256)`'s selector
+        // 0xa9059cbb, and the second `transfer` has other labels. Neither may
+        // decode a call the skipped `transfer` was meant to describe.
+        const COLLIDING_ABI: &str = r#"[
+            {"type": "function", "name": "transfer", "inputs": [
+                {"name": "to", "type": "address"}, {"name": "amount", "type": "uint256"}
+            ], "outputs": [], "stateMutability": "bogus"},
+            {"type": "function", "name": "many_msg_babbage", "inputs": [
+                {"name": "b", "type": "bytes1"}
+            ], "outputs": [], "stateMutability": "nonpayable"},
+            {"type": "function", "name": "transfer", "inputs": [
+                {"name": "refundTo", "type": "address"}, {"name": "fee", "type": "uint256"}
+            ], "outputs": [], "stateMutability": "nonpayable"},
+            {"type": "function", "name": "approve", "inputs": [
+                {"name": "spender", "type": "address"}, {"name": "amount", "type": "uint256"}
+            ], "outputs": [], "stateMutability": "nonpayable"}
+        ]"#;
+        let (abi, skipped) = parse_abi_lenient(COLLIDING_ABI).unwrap();
+        let names: Vec<&str> = abi.functions().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["approve"]);
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert!(
+            skipped[1..]
+                .iter()
+                .all(|s| s.contains("0xa9059cbb collides with skipped entry 0")),
+            "{skipped:?}"
+        );
+    }
+
+    #[test]
+    fn test_lenient_parse_fails_when_skipped_selector_is_unknown() {
+        const VALID: &str = r#"{"type": "function", "name": "approve", "inputs": [],
+            "outputs": [], "stateMutability": "nonpayable"}"#;
+        for bad in [
+            r#"{"type": "function", "name": "transfer", "outputs": [], "stateMutability": "nonpayable"}"#,
+            r#"{"type": "function", "name": "transfer", "inputs": "address", "outputs": []}"#,
+            r#"{"type": "function", "name": "transfer", "inputs": [{"name": "a", "name": "b", "type": "uint256"}], "outputs": []}"#,
+            r#"{"type": "function", "name": "approve", "name": "transfer", "inputs": [], "outputs": []}"#,
+        ] {
+            let err = parse_abi_lenient(&format!("[{VALID}, {bad}]")).unwrap_err();
+            assert!(err.contains("cannot compute the selector"), "{err}");
+        }
+    }
+
+    #[test]
+    fn test_lenient_parse_keeps_duplicate_key_check() {
+        // A duplicate key anywhere still rejects the entry, including when the
+        // empty `stateMutability` retry rebuilds it.
+        const DUPLICATE_KEYS: &str = r#"[
+            {"type": "function", "name": "approve", "inputs": [], "outputs": [], "stateMutability": ""},
+            {"type": "event", "name": "A", "name": "B", "inputs": [], "anonymous": false},
+            {"type": "event", "name": "C", "inputs": [{"name": "a", "name": "b", "type": "uint256", "indexed": false}],
+                "anonymous": false},
+            {"type": "function", "name": "deposit", "inputs": [], "outputs": [],
+                "stateMutability": "", "stateMutability": ""}
+        ]"#;
+        assert!(serde_json::from_str::<JsonAbi>(DUPLICATE_KEYS).is_err());
+        let (abi, skipped) = parse_abi_lenient(DUPLICATE_KEYS).unwrap();
+        let names: Vec<&str> = abi.functions().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["approve"]);
+        assert_eq!(abi.events().count(), 0);
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert!(
+            skipped[..2].iter().all(|s| s.contains("duplicate field")),
+            "{skipped:?}"
+        );
+        assert!(
+            skipped[2].starts_with("entry 3 (function deposit)"),
+            "{skipped:?}"
+        );
+    }
+
+    #[test]
+    fn test_lenient_parse_escapes_skipped_descriptions() {
+        const INJECTING_ABI: &str = r#"[
+            {"type": "function", "name": "approve", "inputs": [], "outputs": [], "stateMutability": "nonpayable"},
+            {"type": "event", "name": "x\nWARN forged", "inputs": []}
+        ]"#;
+        let (_, skipped) = parse_abi_lenient(INJECTING_ABI).unwrap();
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(
+            skipped[0].starts_with("entry 1 (event x%0AWARN forged)"),
+            "{skipped:?}"
+        );
     }
 
     #[test]
