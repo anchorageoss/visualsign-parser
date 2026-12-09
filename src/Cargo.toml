@@ -18,6 +18,7 @@ members = [
   "visualsign-intents",
   "chain_parsers/visualsign-bitcoin",
   "chain_parsers/visualsign-ethereum",
+  "chain_parsers/visualsign-hyperliquid",
   "chain_parsers/visualsign-near",
   "chain_parsers/visualsign-solana",
   "chain_parsers/visualsign-sui",
@@ -26,6 +27,8 @@ members = [
   "chain_parsers/visualsign-zcash",
   "solana_test_utils",
   "tools/idl-meta",
+  "tools/chain-wiring",
+  "tools/solana-idl-fetch",
 ]
 
 resolver = "3"

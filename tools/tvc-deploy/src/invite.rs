@@ -22,15 +22,18 @@ use turnkey_client::generated::external::options::v1::Pagination;
 use turnkey_client::generated::immutable::common::v1::{AccessType, Effect};
 use turnkey_client::generated::{
     intent, result, Activity, ActivityStatus, ActivityType, ApproveActivityIntent,
-    CreateInvitationsIntent, CreatePoliciesIntent, CreatePolicyIntentV3, CreateUserTagIntent,
-    DeleteInvitationIntent, DeleteTvcDeploymentIntent, GetActivitiesRequest, GetActivityRequest,
-    GetOrganizationRequest, GetOrganizationResponse, GetPoliciesRequest, GetTvcDeploymentRequest,
-    GetUsersRequest, GetWhoamiRequest, InvitationParams, ListUserTagsRequest, RejectActivityIntent,
-    UpdateUserTagIntent,
+    CreateInvitationsIntent, CreatePoliciesIntent, CreatePolicyIntentV3,
+    CreateTvcManifestApprovalsIntent, CreateUserTagIntent, DeleteInvitationIntent,
+    DeleteTvcDeploymentIntent, GetActivitiesRequest, GetActivityRequest, GetOrganizationRequest,
+    GetOrganizationResponse, GetPoliciesRequest, GetTvcDeploymentRequest, GetUsersRequest,
+    GetWhoamiRequest, InvitationParams, ListUserTagsRequest, RejectActivityIntent,
+    TvcManifestApproval, UpdateUserTagIntent,
 };
 use turnkey_client::TurnkeyP256ApiKey;
 use turnkey_client::{TurnkeyClient, TurnkeyClientError, TurnkeySecp256k1ApiKey};
 use xshell::{cmd, Shell};
+
+use crate::permissions;
 
 #[macro_use]
 mod generic_intents;
@@ -93,6 +96,15 @@ pub struct InviteArgs {
 pub struct DismissInviteArgs {
     #[arg(long)]
     pub invitation_id: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct CheckPermissionsArgs {
+    /// User id, email, or exact display name (case-insensitive)
+    #[arg(long)]
+    pub user: String,
     #[command(flatten)]
     pub org: OrgArgs,
 }
@@ -1769,6 +1781,48 @@ async fn submit_delete_deployment(auth: &Auth, deployment_id: &str) -> Result<()
     }
 }
 
+/// Post one operator's manifest approval, the same intent `tvc deploy approve`
+/// submits. Used for seed-signed approvals, which tvc >= 0.20 can't post for a
+/// manifest given by file.
+pub fn post_manifest_approval(
+    org_override: Option<&str>,
+    manifest_id: &str,
+    operator_id: &str,
+    signature_hex: &str,
+) -> Result<()> {
+    block_on(async {
+        let auth = resolve_auth(org_override)?;
+        let outcome = auth
+            .client
+            .create_tvc_manifest_approvals(
+                auth.org_id.clone(),
+                current_timestamp_ms(),
+                CreateTvcManifestApprovalsIntent {
+                    manifest_id: manifest_id.to_owned(),
+                    approvals: vec![TvcManifestApproval {
+                        operator_id: operator_id.to_owned(),
+                        signature: signature_hex.to_owned(),
+                    }],
+                },
+            )
+            .await;
+        match outcome {
+            Ok(result) => {
+                println!(
+                    "activity {} status={:?} approval ids {:?}",
+                    result.activity_id, result.status, result.result.approval_ids
+                );
+                Ok(())
+            }
+            Err(TurnkeyClientError::ActivityRequiresApproval(activity_id)) => bail!(
+                "manifest approval activity {activity_id} needs consensus; approve it with:\n  \
+                 tvc-deploy approve-activity --activity-id {activity_id} --org <alias-or-id>"
+            ),
+            Err(e) => Err(anyhow!("create_tvc_manifest_approvals failed: {e}")),
+        }
+    })?
+}
+
 /// Prompt on stdout and read a line from stdin; true only for `y`/`yes`.
 fn confirm(prompt: &str) -> Result<bool> {
     print!("{prompt}");
@@ -2006,6 +2060,106 @@ pub fn create_tag(args: &CreateTagArgs) -> Result<()> {
             Err(e) => Err(anyhow!("create_user_tag failed: {e}")),
         }
     })?
+}
+
+/// Print whether `--user`, approving alone, can run each TVC app lifecycle
+/// step in the org; fails if any step isn't allowed.
+pub fn check_permissions(args: &CheckPermissionsArgs) -> Result<()> {
+    let org = block_on(async {
+        let auth = resolve_auth(args.org.as_deref())?;
+        fetch_org_data(&auth).await
+    })??;
+    let user = find_user(&org.users, &args.user)?;
+    let tag_names: HashMap<&str, &str> = org
+        .tags
+        .iter()
+        .map(|t| (t.tag_id.as_str(), t.tag_name.as_str()))
+        .collect();
+    let (threshold, root_ids) = org
+        .root_quorum
+        .as_ref()
+        .map_or((0, &[][..]), |q| (q.threshold, q.user_ids.as_slice()));
+    let rules: Vec<permissions::Rule> = org
+        .policies
+        .iter()
+        .map(|p| permissions::Rule {
+            name: p.policy_name.clone(),
+            allow: p.effect == Effect::Allow,
+            condition: p.condition.clone(),
+            consensus: p.consensus.clone(),
+        })
+        .collect();
+    let subject = permissions::Subject {
+        user_id: &user.user_id,
+        tags: &user.user_tags,
+    };
+    let root = permissions::RootQuorum {
+        threshold,
+        user_ids: root_ids,
+    };
+
+    let tags: Vec<&str> = user
+        .user_tags
+        .iter()
+        .map(|t| tag_names.get(t.as_str()).copied().unwrap_or(t))
+        .collect();
+    println!("org:   {} ({})", org.name, org.organization_id);
+    println!("user:  {} ({})", user.user_name, user.user_id);
+    println!(
+        "tags:  {}",
+        if tags.is_empty() {
+            "none".into()
+        } else {
+            tags.join(", ")
+        }
+    );
+    println!(
+        "root:  {}",
+        if root_ids.contains(&user.user_id) {
+            format!("member, threshold {threshold}")
+        } else {
+            "not a member".into()
+        }
+    );
+    println!();
+    let mut failing = Vec::new();
+    for step in permissions::LIFECYCLE {
+        let verdict = permissions::evaluate(step.activity, &subject, &root, &rules);
+        let optional = if step.required { "" } else { "  (optional)" };
+        println!("{:<19} {verdict}{optional}", step.name);
+        if step.required && !verdict.ok() {
+            failing.push(step.name);
+        }
+    }
+    if !failing.is_empty() {
+        bail!("{} can't run alone: {}", user.user_name, failing.join(", "));
+    }
+    Ok(())
+}
+
+/// The one user whose id, email, or display name (case-insensitive) is `needle`.
+fn find_user<'a>(
+    users: &'a [turnkey_client::generated::external::data::v1::User],
+    needle: &str,
+) -> Result<&'a turnkey_client::generated::external::data::v1::User> {
+    let matches: Vec<_> = users
+        .iter()
+        .filter(|u| {
+            u.user_id == needle
+                || u.user_email
+                    .as_deref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(needle))
+                || u.user_name.eq_ignore_ascii_case(needle)
+        })
+        .collect();
+    match matches.as_slice() {
+        [user] => Ok(user),
+        [] => bail!("no user matches {needle:?}"),
+        _ => bail!(
+            "{needle:?} matches {} users; pass a user id or email",
+            matches.len()
+        ),
+    }
 }
 
 pub fn list_tags(args: &OrgArgs) -> Result<()> {
