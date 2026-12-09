@@ -93,7 +93,11 @@ jobs:
       fail-fast: false
       matrix:
         preset: ${{ fromJSON(needs.presets.outputs.matrix) }}
-    uses: ./.github/workflows/solana-idl-fetch.yml
+    # Path form kept on purpose, as in stagex.yml: actionlint doesn't
+    # understand GitHub's newer `$/...` self-repository syntax yet. A
+    # job-level reusable-workflow `./` path is resolved from this
+    # workflow's own commit, not from a checked-out workspace.
+    uses: ./.github/workflows/solana-idl-fetch.yml # zizmor: ignore[self-repository] see comment above
     with:
       program_id: ${{ matrix.preset.program_id }}
       committed_idl: ${{ matrix.preset.idl_path }}
