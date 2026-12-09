@@ -550,13 +550,12 @@ fn try_known_token_dispatch(
     to_address: alloy_primitives::Address,
     input: &[u8],
 ) -> Option<Vec<SignablePayloadField>> {
-    let erc_standard = layered_registry
+    let token = layered_registry
         .global()
-        .get_token_erc_standard(chain_id, to_address)?;
-    let decoded = match erc_standard {
-        token_metadata::ErcStandard::Erc20 => {
-            (contracts::core::ERC20Visualizer {}).visualize_tx_commands(input)
-        }
+        .get_token_metadata(chain_id, to_address)?;
+    let decoded = match token.erc_standard {
+        token_metadata::ErcStandard::Erc20 => (contracts::core::ERC20Visualizer {})
+            .visualize_tx_commands_for_token(input, chain_id.map(|_| token)),
         // `ERC721Visualizer::visualize_tx_commands` currently returns `None`
         // for all inputs (no built-in ERC721 decoder yet). A follow-up can add
         // minimal transferFrom/safeTransferFrom decoding for UX.
@@ -678,6 +677,17 @@ fn convert_to_visual_sign_payload(
 ) -> Result<SignablePayload, VisualSignError> {
     let network_name = networks::get_network_name(Some(chain_id));
     let fee_symbol = networks::get_fee_paying_asset_symbol(chain_id);
+    // Beacon request predeploys (EIP-7002/7251) are matched on chain id and
+    // destination address, ahead of every registry, token and ABI path, and the tx
+    // value they receive is the request fee rather than an amount sent. Only the
+    // chain id signed into the transaction counts: a pre-EIP-155 legacy tx carries
+    // none, so a metadata or default chain id must not unlock the decoder.
+    let beacon_request = transaction
+        .to()
+        .filter(|_| transaction.chain_id() == Some(chain_id))
+        .and_then(|to| {
+            contracts::core::beacon_requests::visualize(chain_id, to, transaction.input())
+        });
 
     let mut fields = vec![SignablePayloadField::TextV2 {
         common: SignablePayloadFieldCommon {
@@ -715,7 +725,12 @@ fn convert_to_visual_sign_payload(
         SignablePayloadField::AmountV2 {
             common: SignablePayloadFieldCommon {
                 fallback_text: fee_symbol.map_or_else(|| value.clone(), |s| format!("{value} {s}")),
-                label: "Value".to_string(),
+                label: if beacon_request.is_some() {
+                    "Request Fee (non-refundable)"
+                } else {
+                    "Value"
+                }
+                .to_string(),
             },
             amount_v2: SignablePayloadFieldAmountV2 {
                 amount: value,
@@ -764,11 +779,12 @@ fn convert_to_visual_sign_payload(
     // Add contract call data if present
     let input = transaction.input();
     if !input.is_empty() {
-        let mut input_fields: Vec<SignablePayloadField> = Vec::new();
+        let mut input_fields: Vec<SignablePayloadField> = beacon_request.into_iter().collect();
 
         // Try to visualize using the registered visualizers
         let chain_id_val = chain_id;
-        if let Some(to_address) = transaction.to()
+        if input_fields.is_empty()
+            && let Some(to_address) = transaction.to()
             && let Some(contract_type) =
                 layered_registry.lookup(|r| r.get_contract_type(chain_id_val, to_address))
             && visualizer_registry.get(&contract_type).is_some()
@@ -777,7 +793,12 @@ fn convert_to_visual_sign_payload(
             if contract_type
                 == crate::protocols::uniswap::config::UniswapUniversalRouter::short_type_id()
                 && let Some(field) = (protocols::uniswap::UniversalRouterVisualizer {})
-                    .visualize_tx_commands(input, chain_id_val, Some(layered_registry.global()))
+                    .visualize_tx_commands_for_router(
+                        input,
+                        chain_id_val,
+                        Some(to_address),
+                        Some(layered_registry.global()),
+                    )
             {
                 input_fields.push(field);
             }
@@ -1295,6 +1316,75 @@ mod tests {
             !rendered.contains("safety_deposit"),
             "caller ABI param name must not appear anywhere in the rendered payload: {rendered}",
         );
+    }
+
+    #[test]
+    fn test_known_token_transfer_uses_decimals_and_symbol() {
+        let usdc_address: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000beef"
+            .parse()
+            .unwrap();
+        let mut registry = ContractRegistry::new();
+        registry
+            .register_token(
+                1,
+                TokenMetadata {
+                    symbol: "USDC".to_string(),
+                    name: "USD Coin".to_string(),
+                    erc_standard: ErcStandard::Erc20,
+                    contract_address: usdc_address.to_string(),
+                    decimals: 6,
+                },
+            )
+            .unwrap();
+        let converter = EthereumVisualSignConverter::with_registry(Arc::new(registry));
+
+        let call = IERC20::transferCall {
+            to: recipient,
+            amount: U256::from(790_956u64),
+        };
+        let tx = TypedTransaction::Legacy(TxLegacy {
+            chain_id: Some(ChainId::from(1u64)),
+            nonce: 0,
+            gas_price: 1_000_000_000u128,
+            gas_limit: 50_000,
+            to: alloy_primitives::TxKind::Call(usdc_address),
+            value: U256::ZERO,
+            input: Bytes::from(IERC20::transferCall::abi_encode(&call)),
+        });
+        let payload = converter
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap();
+
+        let Some(SignablePayloadField::PreviewLayout { preview_layout, .. }) = payload
+            .fields
+            .iter()
+            .find(|f| matches!(f, SignablePayloadField::PreviewLayout { .. }))
+        else {
+            panic!("expected the built-in ERC20 PreviewLayout");
+        };
+        assert_eq!(
+            preview_layout.subtitle.as_ref().unwrap().text,
+            format!("Transfer 0.790956 USDC to {recipient:?}")
+        );
+        let amount = preview_layout
+            .expanded
+            .as_ref()
+            .unwrap()
+            .fields
+            .iter()
+            .find_map(|f| match &f.signable_payload_field {
+                SignablePayloadField::AmountV2 { amount_v2, .. } => Some(amount_v2),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(amount.amount, "0.790956");
+        assert_eq!(amount.abbreviation.as_deref(), Some("USDC"));
     }
 
     /// When the tx carries an explicit chain_id and the caller-supplied metadata
@@ -2182,6 +2272,41 @@ mod tests {
     }
 
     #[test]
+    fn test_known_token_dispatch_without_chain_id_shows_raw_amount() {
+        let token_addr: Address = "0xc0c0000000000000000000000000000000000001"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000beef"
+            .parse()
+            .unwrap();
+        let mut global = ContractRegistry::new();
+        global
+            .register_token(
+                1,
+                TokenMetadata {
+                    symbol: "USDC".to_string(),
+                    name: "USD Coin".to_string(),
+                    erc_standard: ErcStandard::Erc20,
+                    contract_address: token_addr.to_string(),
+                    decimals: 6,
+                },
+            )
+            .unwrap();
+        let layered = LayeredRegistry::new(Arc::new(global));
+        let call = IERC20::transferCall {
+            to: recipient,
+            amount: U256::from(1_500_000u64),
+        };
+        let calldata = Bytes::from(IERC20::transferCall::abi_encode(&call));
+
+        let fields = try_known_token_dispatch(&layered, None, token_addr, &calldata)
+            .expect("known token must short-circuit to Some(..)");
+        let rendered = serde_json::to_string(&fields).unwrap();
+        assert!(rendered.contains("1500000"), "{rendered}");
+        assert!(!rendered.contains("USDC"), "{rendered}");
+    }
+
+    #[test]
     fn test_transaction_with_custom_title() {
         let tx = TypedTransaction::Legacy(TxLegacy {
             chain_id: Some(ChainId::from(1u64)),
@@ -2929,5 +3054,135 @@ mod tests {
         tx.encode_for_signing(&mut encoded);
         let decoded = decode_transaction_bytes(&encoded, false).unwrap();
         assert_eq!(decoded, TypedTransaction::Eip1559(tx));
+    }
+
+    fn hoodi_tx_to(to: Address, calldata_hex: &str) -> SignablePayload {
+        tx_to(560_048, to, calldata_hex)
+    }
+
+    fn tx_to(chain_id: u64, to: Address, calldata_hex: &str) -> SignablePayload {
+        let tx = TypedTransaction::Eip1559(alloy_consensus::TxEip1559 {
+            chain_id,
+            nonce: 0,
+            gas_limit: 200_000,
+            max_fee_per_gas: 2_000_000_000,
+            max_priority_fee_per_gas: 1_000_000_000,
+            to: alloy_primitives::TxKind::Call(to),
+            value: U256::from(1u8),
+            access_list: Default::default(),
+            input: Bytes::from(hex::decode(calldata_hex).unwrap()),
+        });
+        EthereumVisualSignConverter::new()
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap()
+    }
+
+    fn field_labels(payload: &SignablePayload) -> Vec<String> {
+        payload.fields.iter().map(|f| f.label().clone()).collect()
+    }
+
+    const HOODI_WITHDRAWAL_CALLDATA: &str = "81562d85df2e44e275afd8c89800cc9a9a89361dd3f5fe9d67c8f08a30b50345b8438ec83912d7857ac2e0bd8ae78fe100000000005749ff";
+
+    #[test]
+    fn test_beacon_withdrawal_request_on_hoodi() {
+        let payload = hoodi_tx_to(
+            contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            HOODI_WITHDRAWAL_CALLDATA,
+        );
+        let labels = field_labels(&payload);
+        assert!(
+            labels.contains(&"Request Fee (non-refundable)".to_string()),
+            "{labels:?}"
+        );
+        assert!(!labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(
+            labels.contains(&"Validator Partial Withdrawal".to_string()),
+            "{labels:?}"
+        );
+        assert!(!labels.contains(&"Input Data".to_string()), "{labels:?}");
+
+        let rendered = serde_json::to_string(&payload).unwrap();
+        assert!(rendered.contains("0x81562d85df2e44e275afd8c89800cc9a9a89361dd3f5fe9d67c8f08a30b50345b8438ec83912d7857ac2e0bd8ae78fe1"));
+        assert!(rendered.contains("0.005720575"));
+        assert!(rendered.contains("5720575 gwei"));
+    }
+
+    #[test]
+    fn test_beacon_request_calldata_to_other_address_is_not_decoded() {
+        let payload = hoodi_tx_to(Address::repeat_byte(0x11), HOODI_WITHDRAWAL_CALLDATA);
+        let labels = field_labels(&payload);
+        assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(labels.contains(&"Input Data".to_string()), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.contains("Validator")),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn test_beacon_request_not_decoded_on_chains_without_beacon_chain() {
+        for chain_id in [42161, 137, 8453, 10, 56, 100, 43114] {
+            let payload = tx_to(
+                chain_id,
+                contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+                HOODI_WITHDRAWAL_CALLDATA,
+            );
+            let labels = field_labels(&payload);
+            assert!(
+                labels.contains(&"Value".to_string()),
+                "{chain_id} {labels:?}"
+            );
+            assert!(
+                labels.contains(&"Input Data".to_string()),
+                "{chain_id} {labels:?}"
+            );
+            assert!(
+                !labels.iter().any(|l| l.contains("Validator")),
+                "{chain_id} {labels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_beacon_request_not_decoded_for_chain_unbound_legacy_tx() {
+        let tx = TypedTransaction::Legacy(TxLegacy {
+            chain_id: None,
+            nonce: 0,
+            gas_price: 2_000_000_000,
+            gas_limit: 200_000,
+            to: alloy_primitives::TxKind::Call(
+                contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            ),
+            value: U256::from(1u8),
+            input: Bytes::from(hex::decode(HOODI_WITHDRAWAL_CALLDATA).unwrap()),
+        });
+        let payload = EthereumVisualSignConverter::new()
+            .to_payload(
+                EthereumTransactionWrapper::new(tx),
+                VisualSignOptions::default(),
+            )
+            .unwrap();
+        let labels = field_labels(&payload);
+        assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.contains("Validator")),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn test_beacon_request_wrong_length_falls_back_to_raw() {
+        for to in [
+            contracts::core::beacon_requests::WITHDRAWAL_REQUEST_PREDEPLOY,
+            contracts::core::beacon_requests::CONSOLIDATION_REQUEST_PREDEPLOY,
+        ] {
+            let payload = hoodi_tx_to(to, &HOODI_WITHDRAWAL_CALLDATA[..108]);
+            let labels = field_labels(&payload);
+            assert!(labels.contains(&"Value".to_string()), "{labels:?}");
+            assert!(labels.contains(&"Input Data".to_string()), "{labels:?}");
+        }
     }
 }
