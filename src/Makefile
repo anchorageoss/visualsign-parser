@@ -121,8 +121,8 @@ unused-deps:
 # its own cargo workspace, so it's checked with the same config.
 licenses:
 	status=0; \
-	cargo deny --all-features check licenses || status=1; \
-	cargo deny --manifest-path ../tools/tvc-deploy/Cargo.toml --config deny.toml check licenses || status=1; \
+	cargo deny --locked --all-features check licenses || status=1; \
+	cargo deny --locked --manifest-path ../tools/tvc-deploy/Cargo.toml --config deny.toml check licenses || status=1; \
 	exit $$status
 
 # shellcheck, pinned by digest. `lint-shell` always runs this image, locally

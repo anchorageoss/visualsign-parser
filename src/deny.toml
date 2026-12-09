@@ -11,6 +11,8 @@ all-features = true
 
 [licenses]
 confidence-threshold = 0.93
+# Dev-dependencies too: cargo-deny skips them by default.
+include-dev = true
 unused-allowed-license = "allow"
 allow = [
   "0BSD",
@@ -32,21 +34,25 @@ allow = [
   "Zlib",
 ]
 
-# Workspace crates with `publish = false` carry the repo's license.
-[licenses.private]
-ignore = true
+# No `[licenses.private] ignore`: cargo-deny would skip every crate with
+# `publish = false`, git dependencies included, not just our own. Workspace
+# crates declare `license.workspace = true` instead.
 
 # Git dependencies whose manifests omit `license`. Each takes the LICENSE at
-# the root of its repo at the pinned rev; re-check it when the rev moves.
+# the root of its repo (paths are relative to the crate's directory), pinned
+# by hash. If that file changes, the clarification stops applying and
+# cargo-deny detects the license from the file's new text instead, so a
+# relicense to anything off the allowlist still fails. Re-read the LICENSE
+# and update the hash when that happens.
 [[licenses.clarify]]
 crate = "solana_parser"
 expression = "Apache-2.0"
-license-files = []
+license-files = [{ path = "LICENSE", hash = 0x5aaaa87d }]
 
 [[licenses.clarify]]
 crate = "solana-parser-fuzz-core"
 expression = "Apache-2.0"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x5aaaa87d }]
 
 # webpki's LICENSE is ISC-style with an extra paragraph, so detection scores
 # it below the threshold; its third-party/chromium files are BSD-3-Clause.
@@ -60,104 +66,104 @@ license-files = [{ path = "LICENSE", hash = 0x001c7e6c }]
 [[licenses.clarify]]
 crate = "defuse-auth-call"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-bitmap"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-borsh-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-core"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-crypto"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-deadline"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-erc191"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-fees"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-io-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-map-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-near-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-nep245"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-nep413"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-nep461"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-num-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-sep53"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-serde-utils"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-tip191"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-token-id"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-ton-connect"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
 
 [[licenses.clarify]]
 crate = "defuse-webauthn"
 expression = "MIT"
-license-files = []
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]

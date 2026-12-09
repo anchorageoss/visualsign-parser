@@ -33,7 +33,7 @@ cargo run --bin parser_cli -- decode --chain ethereum --network ETHEREUM_MAINNET
 cargo run --bin parser_cli --features serve -- serve --chain ethereum --network ETHEREUM_MAINNET --dir ./txs
 ```
 
-CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass, and `make -C src licenses` passes. Don't add any GPL, LGPL or AGPL version to the `deny.toml` allowlist to get a dependency in. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
+CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass, and `make -C src licenses` passes. Don't add any GPL, LGPL or AGPL version to the `deny.toml` allowlist to get a dependency in. Every crate in the repo declares `license.workspace = true` (Apache-2.0), new ones included; the check fails on a crate without a license. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
 
 **Dependencies are always strictly pinned and validated before they are added or bumped** (full rule: `docs/contributor-guides/best-practices.mdx`, "Pin and validate every dependency").
 - Pin exactly:
