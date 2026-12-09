@@ -177,7 +177,8 @@ fn builtin_idl_program_name(p: &ProgramType) -> &'static str {
     }
 }
 
-/// Program IDs registered by in-crate preset visualizers.
+/// Program IDs registered in-crate: by a preset visualizer, or by an IDL compiled in
+/// ahead of its preset (a [`preset_idl_configs`] entry).
 ///
 /// Built once at first use from `available_visualizers()` so new presets
 /// stay covered as they land. Each preset declares the program IDs it
@@ -200,6 +201,7 @@ fn preset_program_ids() -> &'static BTreeSet<&'static str> {
                 }
             }
         }
+        set.extend(preset_idl_configs().keys().map(String::as_str));
         set
     })
 }
@@ -207,7 +209,7 @@ fn preset_program_ids() -> &'static BTreeSet<&'static str> {
 /// Is the program ID one we refuse to let callers override?
 ///
 /// Superset of `canonical_name(...).is_some()` plus every program ID
-/// registered by an in-crate preset visualizer (Kamino, Meteora, Drift
+/// registered in-crate by a preset visualizer or a compiled-in IDL (Kamino, Meteora, Drift
 /// preset paths, `swig_wallet`, `dflow_aggregator`, etc.). Even when a
 /// preset has no canonical string (and thus drives its own rendering),
 /// caller IDL bodies for that program ID must still be rejected so a
@@ -275,8 +277,8 @@ pub fn is_reserved_canonical_name(name: &str) -> bool {
     .any(|p| builtin_idl_program_name(p) == name)
 }
 
-/// The IDL-backed in-crate presets' Anchor IDL JSON, keyed by program ID
-/// included here so that decode path can use these idls.
+/// The in-crate Anchor IDL JSON, keyed by program ID, for the decode path: every
+/// IDL-backed preset's IDL, plus any IDL compiled in ahead of its preset.
 fn preset_idl_configs()
 -> &'static std::collections::BTreeMap<String, solana_parser::CustomIdlConfig> {
     use solana_parser::{CustomIdl, CustomIdlConfig};
@@ -285,6 +287,15 @@ fn preset_idl_configs()
         OnceLock::new();
     PRESET_IDL_CONFIGS.get_or_init(|| {
         const ENTRIES: &[(&str, &str)] = &[
+            // Abra: compiled in ahead of its preset; see `preset_program_ids`.
+            (
+                "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ",
+                include_str!("../presets/abra/abrafi_backed_token.json"),
+            ),
+            (
+                "9cYNMhVvGC2LhgJYZavKVWYZ8T1oqSHYt5ehTddP51yC",
+                include_str!("../presets/abra/abrafi_staking_liquid.json"),
+            ),
             (
                 "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
                 include_str!("../presets/dflow_aggregator/dflow_aggregator.json"),
@@ -328,6 +339,10 @@ fn preset_idl_configs()
             (
                 "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
                 include_str!("../presets/kamino_vault/kamino_vault.json"),
+            ),
+            (
+                "MFv2hWf31Z9kbCa1snEPdcgp7X3GK4Y9EtyMkRxBUGA",
+                include_str!("../presets/marginfi/marginfi.json"),
             ),
             (
                 "VLTX1ishMBbcX3rdBWGssxawAo1Q2X2qxYFYqiGodVg",
@@ -417,6 +432,7 @@ pub fn preset_idl_records()
                         program_type: None,
                         custom_idl: Some(idl),
                         custom_idl_json: Some(json.clone()),
+                        custom_idl_hash: None,
                         override_builtin: true,
                         is_preset: true,
                     },
@@ -430,6 +446,73 @@ pub fn preset_idl_records()
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
+
+    /// Program id each preset IDL JSON is registered under, keyed by the IDL
+    /// JSON itself, from the `ENTRIES` list in `preset_idl_configs`.
+    fn idl_json_program_ids() -> BTreeMap<&'static str, &'static str> {
+        preset_idl_configs()
+            .iter()
+            .filter_map(|(program_id, config)| {
+                let solana_parser::CustomIdl::Json(json) = &config.idl else {
+                    return None;
+                };
+                Some((json.as_str(), program_id.as_str()))
+            })
+            .collect()
+    }
+
+    /// String field of a provenance record, if present and a string.
+    fn record_str<'a>(record: &'a serde_json::Value, field: &str) -> Option<&'a str> {
+        record.get(field).and_then(serde_json::Value::as_str)
+    }
+
+    /// The exact command that regenerates `record`, per its `source`.
+    /// Embedded in assertion messages so a failure tells the developer what
+    /// to run, not just that something is stale. Paths are repo-root
+    /// relative, so the commands work pasted from the repo root.
+    fn provenance_regenerate_command(
+        record: &serde_json::Value,
+        program_id: &str,
+        idl_rel: &str,
+        record_rel: &str,
+    ) -> String {
+        let get = |field: &str| -> String {
+            match record_str(record, field) {
+                Some(value) => value.to_string(),
+                None => format!("<{field}>"),
+            }
+        };
+        match record_str(record, "source") {
+            Some("onchain") => format!(
+                "cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- {program_id} \
+                 --out {idl_rel} --provenance {record_rel}"
+            ),
+            Some("repo") => format!(
+                "cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-repo {} \
+                 --commit {} --path {} --idl {idl_rel} --program-id {program_id}",
+                get("repo"),
+                get("commit"),
+                get("path")
+            ),
+            Some("issuer") => format!(
+                "cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-issuer {} \
+                 --notes {} --idl {idl_rel} --program-id {program_id}",
+                get("supplied_by"),
+                get("notes")
+            ),
+            Some("unknown") => format!(
+                "cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-unknown {} \
+                 --idl {idl_rel} --program-id {program_id}",
+                get("notes")
+            ),
+            _ => format!(
+                "cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-unknown \
+                 <why-the-origin-is-unknown> --idl {idl_rel} --program-id {program_id}"
+            ),
+        }
+    }
 
     #[test]
     fn system_program_is_trusted() {
@@ -544,5 +627,256 @@ mod tests {
         // with a rendered canonical label.
         assert!(!is_reserved_canonical_name("system program"));
         assert!(!is_reserved_canonical_name("System Program "));
+    }
+
+    #[test]
+    fn preset_idls_are_registered() {
+        let by_json = idl_json_program_ids();
+        assert!(
+            !crate::PRESET_IDLS.is_empty(),
+            "build.rs should discover the preset IDLs"
+        );
+        for (preset, _idl_file, idl_json) in crate::PRESET_IDLS {
+            assert!(
+                by_json.contains_key(idl_json),
+                "preset IDL src/presets/{preset}/... is embedded via PRESET_IDLS but \
+                 not registered under any program id; add it to ENTRIES in \
+                 preset_idl_configs"
+            );
+        }
+        // And the other way: every ENTRIES line has an IDL file under presets/,
+        // or the intermediate output decodes a program whose preset IDL is gone.
+        // Count the registered entries themselves, not `by_json`: that map is
+        // keyed by IDL JSON, so two ENTRIES lines sharing one JSON under
+        // different program ids would collapse into one and hide a line.
+        let registered_json_entries = preset_idl_configs()
+            .values()
+            .filter(|config| matches!(config.idl, solana_parser::CustomIdl::Json(_)))
+            .count();
+        assert_eq!(
+            registered_json_entries,
+            crate::PRESET_IDLS.len(),
+            "ENTRIES in preset_idl_configs and the IDL files under presets/ differ in count \
+             (an ENTRIES line has no IDL file of its own, or two lines share one)"
+        );
+    }
+
+    #[test]
+    fn preset_idl_provenance_records_match_the_idls() {
+        let by_json = idl_json_program_ids();
+
+        // (preset dir, IDL file name) -> embedded provenance record JSON.
+        let records: BTreeMap<(&str, &str), &str> = crate::PRESET_IDL_PROVENANCE
+            .iter()
+            .map(|(preset, idl_file, record)| ((*preset, *idl_file), *record))
+            .collect();
+
+        for (preset, idl_file, idl_json) in crate::PRESET_IDLS {
+            let idl_rel =
+                format!("src/chain_parsers/visualsign-solana/src/presets/{preset}/{idl_file}");
+            let record_rel = format!(
+                "src/chain_parsers/visualsign-solana/src/presets/{preset}/{}.provenance.json",
+                idl_file.strip_suffix(".json").unwrap_or(*idl_file)
+            );
+            let program_id = by_json.get(idl_json).copied().unwrap_or_else(|| {
+                panic!(
+                    "preset IDL {idl_rel} is not registered under any program id; \
+                     register it (ENTRIES in preset_idl_configs, or the preset module) \
+                     so its provenance record can name it"
+                )
+            });
+
+            let Some(record_json) = records.get(&(*preset, *idl_file)) else {
+                panic!(
+                    "missing provenance record {record_rel} for preset IDL {idl_rel}.\n\
+                     Create it with one of (see docs/chains/solana/idl-parsing.mdx):\n\
+                     - cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- {program_id} --out {idl_rel} --provenance {record_rel}\n\
+                     - cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-repo <https-url> --commit <full-40-hex-sha> --path <idl-path> --idl {idl_rel} --program-id {program_id}\n\
+                     - cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-issuer '<who>' --notes '<context>' --idl {idl_rel} --program-id {program_id}\n\
+                     - cargo run --manifest-path src/Cargo.toml --locked --release -q -p solana-idl-fetch -- --record-unknown '<why>' --idl {idl_rel} --program-id {program_id}"
+                );
+            };
+
+            let record: serde_json::Value = serde_json::from_str(record_json).unwrap_or_else(|e| {
+                panic!("provenance record {record_rel} is not valid JSON: {e}")
+            });
+
+            let source = record_str(&record, "source")
+                .unwrap_or_else(|| panic!("provenance record {record_rel} has no string 'source'"));
+            assert!(
+                matches!(source, "onchain" | "repo" | "issuer" | "unknown"),
+                "provenance record {record_rel} has unknown 'source' {source:?} \
+                 (expected onchain, repo, issuer or unknown)"
+            );
+
+            // Common fields.
+            assert_eq!(
+                record_str(&record, "program_id"),
+                Some(program_id),
+                "provenance record {record_rel} names the wrong program id. \
+                 Regenerate it with:\n  {}",
+                provenance_regenerate_command(&record, program_id, &idl_rel, &record_rel)
+            );
+            let recorded_at = record_str(&record, "recorded_at").unwrap_or_else(|| {
+                panic!("provenance record {record_rel} has no string 'recorded_at'")
+            });
+            assert!(
+                recorded_at.ends_with('Z') || recorded_at.ends_with("+00:00"),
+                "provenance record {record_rel} 'recorded_at' {recorded_at:?} must be \
+                 a UTC ISO-8601 timestamp"
+            );
+
+            // The hash ties the record to the exact IDL bytes: changing the
+            // IDL without re-recording fails here.
+            let digest = hex::encode(solana_sha256_hasher::hash(idl_json.as_bytes()).to_bytes());
+            assert_eq!(
+                record_str(&record, "idl_sha256"),
+                Some(digest.as_str()),
+                "the IDL and its provenance record disagree: {idl_rel} changed \
+                 without updating {record_rel}. Regenerate the record with:\n  {}",
+                provenance_regenerate_command(&record, program_id, &idl_rel, &record_rel)
+            );
+
+            // Per-source required fields.
+            match source {
+                "onchain" => {
+                    let idl_account = record_str(&record, "idl_account").unwrap_or_else(|| {
+                        panic!("'onchain' record {record_rel} has no string 'idl_account'")
+                    });
+                    assert!(
+                        !idl_account.is_empty(),
+                        "'onchain' record {record_rel} has an empty 'idl_account'"
+                    );
+                    let rpc_slot = record
+                        .get("rpc_slot")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or_else(|| {
+                            panic!("'onchain' record {record_rel} has no integer 'rpc_slot'")
+                        });
+                    assert!(
+                        rpc_slot > 0,
+                        "'onchain' record {record_rel} 'rpc_slot' {rpc_slot} must be the \
+                         slot of the getAccountInfo reply"
+                    );
+                    let last_deployed = record.get("program_last_deployed_slot");
+                    assert!(
+                        last_deployed.is_some_and(|v| v.is_null() || v.as_u64().is_some()),
+                        "'onchain' record {record_rel} 'program_last_deployed_slot' must \
+                         be an integer slot or null"
+                    );
+                    // New records name the Rust tool; records committed before
+                    // it replaced the Python script keep the script's path.
+                    let tool = record_str(&record, "tool");
+                    assert!(
+                        matches!(
+                            tool,
+                            Some("solana-idl-fetch" | "scripts/fetch-solana-idl.py")
+                        ),
+                        "'onchain' record {record_rel} 'tool' {tool:?} must name the fetch tool \
+                         (solana-idl-fetch, or scripts/fetch-solana-idl.py for older records)"
+                    );
+                }
+                "repo" => {
+                    let repo = record_str(&record, "repo").unwrap_or_else(|| {
+                        panic!("'repo' record {record_rel} has no string 'repo'")
+                    });
+                    assert!(
+                        repo.starts_with("https://"),
+                        "'repo' record {record_rel} 'repo' {repo:?} must be an https URL"
+                    );
+                    let commit = record_str(&record, "commit").unwrap_or_else(|| {
+                        panic!("'repo' record {record_rel} has no string 'commit'")
+                    });
+                    assert_eq!(
+                        commit.len(),
+                        40,
+                        "'repo' record {record_rel} 'commit' {commit:?} must be a full \
+                         40-character SHA"
+                    );
+                    assert!(
+                        commit
+                            .chars()
+                            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                        "'repo' record {record_rel} 'commit' {commit:?} must be lowercase hex"
+                    );
+                    let path = record_str(&record, "path").unwrap_or_else(|| {
+                        panic!("'repo' record {record_rel} has no string 'path'")
+                    });
+                    assert!(
+                        !path.is_empty(),
+                        "'repo' record {record_rel} has an empty 'path'"
+                    );
+                }
+                "issuer" => {
+                    let supplied_by = record_str(&record, "supplied_by").unwrap_or_else(|| {
+                        panic!("'issuer' record {record_rel} has no string 'supplied_by'")
+                    });
+                    assert!(
+                        !supplied_by.is_empty(),
+                        "'issuer' record {record_rel} has an empty 'supplied_by'"
+                    );
+                    assert!(
+                        record_str(&record, "notes").is_some(),
+                        "'issuer' record {record_rel} has no string 'notes'"
+                    );
+                }
+                "unknown" => {
+                    let notes = record_str(&record, "notes").unwrap_or_else(|| {
+                        panic!("'unknown' record {record_rel} has no string 'notes'")
+                    });
+                    assert!(
+                        !notes.is_empty(),
+                        "'unknown' record {record_rel} must say in 'notes' why the \
+                         origin can't be established"
+                    );
+                }
+                _ => unreachable!("'source' checked against the known list above"),
+            }
+        }
+
+        // No orphans: every embedded record must describe a known preset IDL,
+        // so a renamed or deleted IDL can't leave a stale record behind.
+        let idl_keys: BTreeSet<(&str, &str)> = crate::PRESET_IDLS
+            .iter()
+            .map(|(preset, idl_file, _)| (*preset, *idl_file))
+            .collect();
+        for (preset, idl_file, _) in crate::PRESET_IDL_PROVENANCE {
+            assert!(
+                idl_keys.contains(&(*preset, *idl_file)),
+                "provenance record for src/presets/{preset}/{idl_file} describes no \
+                 known preset IDL; remove the record or fix its name"
+            );
+        }
+    }
+
+    /// An IDL compiled in ahead of its preset registers and trusts its program like a preset.
+    #[test]
+    fn compiled_in_abra_idls_register_their_programs() {
+        for program_id in [
+            "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ",
+            "9cYNMhVvGC2LhgJYZavKVWYZ8T1oqSHYt5ehTddP51yC",
+        ] {
+            assert!(preset_program_ids().contains(program_id), "{program_id}");
+            assert!(is_trusted_program(program_id), "{program_id}");
+            assert_eq!(
+                registered_source(program_id, &std::collections::BTreeMap::new()),
+                crate::intermediate::RegisteredSource::Preset,
+                "{program_id}"
+            );
+            let idl = preset_idl_records()
+                .get(program_id)
+                .and_then(|record| record.custom_idl.as_ref());
+            assert!(
+                idl.is_some_and(|idl| !idl.instructions.is_empty()),
+                "{program_id} has a decoded IDL with instructions"
+            );
+            for instruction in idl
+                .map(|idl| idl.instructions.as_slice())
+                .unwrap_or_default()
+            {
+                let len = instruction.discriminator.as_ref().map_or(0, Vec::len);
+                assert_eq!(len, 8, "{program_id} {}", instruction.name);
+            }
+        }
     }
 }

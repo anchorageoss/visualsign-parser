@@ -1,5 +1,6 @@
 //! Core contract standards (ERC20, ERC721, etc.)
 
+pub mod beacon_requests;
 pub mod dynamic_abi;
 pub mod erc1155;
 pub mod erc20;
