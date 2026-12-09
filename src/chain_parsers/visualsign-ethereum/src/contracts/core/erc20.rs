@@ -1,3 +1,5 @@
+use crate::token_metadata::TokenMetadata;
+use alloy_primitives::{U256, utils::format_units};
 use alloy_sol_types::{SolCall, sol};
 use visualsign::{
     AnnotatedPayloadField, SignablePayloadField, SignablePayloadFieldAddressV2,
@@ -23,8 +25,47 @@ sol! {
 }
 pub struct ERC20Visualizer {}
 
+/// A raw token amount rendered for display: the decimal string, the symbol if
+/// the token is known, and the phrase used in summaries ("1.5 USDC" or
+/// "1500000 tokens").
+struct DisplayAmount {
+    amount: String,
+    abbreviation: Option<String>,
+    fallback: String,
+    phrase: String,
+}
+
+fn display_amount(raw: U256, token: Option<&TokenMetadata>) -> DisplayAmount {
+    if let Some(token) = token
+        && let Ok(amount) = format_units(raw, token.decimals)
+    {
+        return DisplayAmount {
+            fallback: format!("{amount} {}", token.symbol),
+            phrase: format!("{amount} {}", token.symbol),
+            abbreviation: Some(token.symbol.clone()),
+            amount,
+        };
+    }
+    DisplayAmount {
+        amount: raw.to_string(),
+        abbreviation: None,
+        fallback: raw.to_string(),
+        phrase: format!("{raw} tokens"),
+    }
+}
+
 impl ERC20Visualizer {
     pub fn visualize_tx_commands(&self, input: &[u8]) -> Option<SignablePayloadField> {
+        self.visualize_tx_commands_for_token(input, None)
+    }
+
+    /// Like [`Self::visualize_tx_commands`], but formats amounts with the
+    /// decimals and symbol of `token` (the contract being called) when known.
+    pub fn visualize_tx_commands_for_token(
+        &self,
+        input: &[u8],
+        token: Option<&TokenMetadata>,
+    ) -> Option<SignablePayloadField> {
         if input.len() < 4 {
             return None;
         }
@@ -32,6 +73,7 @@ impl ERC20Visualizer {
         if selector == IERC20::transferCall::SELECTOR {
             // transfer(address,uint256)
             if let Ok(call) = IERC20::transferCall::abi_decode(input) {
+                let shown = display_amount(call.amount, token);
                 let mut details = Vec::new();
                 // To Address
                 details.push(AnnotatedPayloadField {
@@ -56,12 +98,12 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: call.amount.to_string(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: call.amount.to_string(),
-                            abbreviation: None,
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
@@ -70,7 +112,7 @@ impl ERC20Visualizer {
 
                 return Some(SignablePayloadField::PreviewLayout {
                     common: SignablePayloadFieldCommon {
-                        fallback_text: format!("Transfer {} tokens to {:?}", call.amount, call.to),
+                        fallback_text: format!("Transfer {} to {:?}", shown.phrase, call.to),
                         label: "ERC20 Transfer".to_string(),
                     },
                     preview_layout: SignablePayloadFieldPreviewLayout {
@@ -78,7 +120,7 @@ impl ERC20Visualizer {
                             text: "ERC20 Transfer".to_string(),
                         }),
                         subtitle: Some(SignablePayloadFieldTextV2 {
-                            text: format!("Transfer {} tokens to {:?}", call.amount, call.to),
+                            text: format!("Transfer {} to {:?}", shown.phrase, call.to),
                         }),
                         condensed: None,
                         expanded: Some(SignablePayloadFieldListLayout { fields: details }),
@@ -88,6 +130,7 @@ impl ERC20Visualizer {
         } else if selector == IERC20::transferFromCall::SELECTOR {
             // transferFrom(address,address,uint256)
             if let Ok(call) = IERC20::transferFromCall::abi_decode(input) {
+                let shown = display_amount(call.amount, token);
                 let mut details = Vec::new();
 
                 // From Address
@@ -132,12 +175,12 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: call.amount.to_string(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: call.amount.to_string(),
-                            abbreviation: None,
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
@@ -147,8 +190,8 @@ impl ERC20Visualizer {
                 let preview = SignablePayloadField::PreviewLayout {
                     common: SignablePayloadFieldCommon {
                         fallback_text: format!(
-                            "Transfer {} tokens from {:?} to {:?}",
-                            call.amount, call.from, call.to
+                            "Transfer {} from {:?} to {:?}",
+                            shown.phrase, call.from, call.to
                         ),
                         label: "ERC20 TransferFrom".to_string(),
                     },
@@ -158,8 +201,8 @@ impl ERC20Visualizer {
                         }),
                         subtitle: Some(SignablePayloadFieldTextV2 {
                             text: format!(
-                                "Transfer {} tokens from {:?} to {:?}",
-                                call.amount, call.from, call.to
+                                "Transfer {} from {:?} to {:?}",
+                                shown.phrase, call.from, call.to
                             ),
                         }),
                         condensed: None,
@@ -171,6 +214,7 @@ impl ERC20Visualizer {
         } else if selector == IERC20::approveCall::SELECTOR {
             // approve(address,uint256)
             if let Ok(call) = IERC20::approveCall::abi_decode(input) {
+                let shown = display_amount(call.amount, token);
                 let mut details = Vec::new();
 
                 // Spender Address
@@ -196,12 +240,12 @@ impl ERC20Visualizer {
                 details.push(AnnotatedPayloadField {
                     signable_payload_field: SignablePayloadField::AmountV2 {
                         common: SignablePayloadFieldCommon {
-                            fallback_text: call.amount.to_string(),
+                            fallback_text: shown.fallback.clone(),
                             label: "Amount".to_string(),
                         },
                         amount_v2: SignablePayloadFieldAmountV2 {
-                            amount: call.amount.to_string(),
-                            abbreviation: None,
+                            amount: shown.amount,
+                            abbreviation: shown.abbreviation,
                         },
                     },
                     static_annotation: None,
@@ -211,8 +255,8 @@ impl ERC20Visualizer {
                 let preview = SignablePayloadField::PreviewLayout {
                     common: SignablePayloadFieldCommon {
                         fallback_text: format!(
-                            "Approve {:?} to spend {} tokens",
-                            call.spender, call.amount
+                            "Approve {:?} to spend {}",
+                            call.spender, shown.phrase
                         ),
                         label: "ERC20 Approve".to_string(),
                     },
@@ -221,10 +265,7 @@ impl ERC20Visualizer {
                             text: "ERC20 Approve".to_string(),
                         }),
                         subtitle: Some(SignablePayloadFieldTextV2 {
-                            text: format!(
-                                "Approve {:?} to spend {} tokens",
-                                call.spender, call.amount
-                            ),
+                            text: format!("Approve {:?} to spend {}", call.spender, shown.phrase),
                         }),
                         condensed: None,
                         expanded: Some(SignablePayloadFieldListLayout { fields: details }),
