@@ -17,7 +17,8 @@ use visualsign::vsptrait::{Transaction as _, VisualSignConverter, VisualSignOpti
 const OVERRIDE_TITLE: &str = "Cast Vote on Solana Governance Proposal";
 
 /// A wallet's vote: a durable-nonce advance, two compute-budget requests and the vote. The
-/// first three are infrastructure, so the vote names the transaction.
+/// first three are infrastructure, so the vote names the transaction. A vote on one choice
+/// hoists no percentages, and no hoisted row names the validator or the stake account.
 #[test]
 fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
     let vote = fixture("cast_vote_override_for");
@@ -44,11 +45,6 @@ fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
             "Program",
             "Proposal",
             "Choice",
-            "For",
-            "Against",
-            "Abstain",
-            "Validator vote account",
-            "Stake account",
             "Voting stake",
             "Instruction",
             "Priority fee",
@@ -66,15 +62,15 @@ fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
         "AGHDQ6gjRFJPoyEcHuc4X7sbxJwyJfeKTb3UrGFzFNZD"
     );
     assert_eq!(top_level_value(&payload, "Choice").unwrap(), "For");
-    assert_eq!(top_level_value(&payload, "For").unwrap(), "100%");
-    assert_eq!(
-        top_level_value(&payload, "Validator vote account").unwrap(),
-        "9RXDftY5xyhtYyzk4z7U9ddvBF2Z8DMfXmV6P6du9dxS"
-    );
-    assert_eq!(
-        top_level_value(&payload, "Stake account").unwrap(),
-        "8zJis99sCF17S13YXpvvg3vEVN5A3sPQdp9B7s5rhJ9u"
-    );
+    for label in [
+        "For",
+        "Against",
+        "Abstain",
+        "Validator vote account",
+        "Stake account",
+    ] {
+        assert!(top_level_value(&payload, label).is_none(), "{label}");
+    }
     assert_eq!(
         top_level_value(&payload, "Voting stake").unwrap(),
         "119.874734061"
@@ -88,7 +84,7 @@ fn test_vote_override_with_nonce_and_compute_budget_gets_summary() {
         .expect("payload must be ASCII-clean");
 }
 
-/// A validator's vote hoists the split and no stake rows.
+/// A validator's vote hoists the split, and no row naming the validator or a stake account.
 #[test]
 fn test_validator_vote_hoists_the_split() {
     let vote = fixture("cast_vote_split");
@@ -111,7 +107,6 @@ fn test_validator_vote_hoists_the_split() {
             "For",
             "Against",
             "Abstain",
-            "Validator vote account",
             "Instruction",
             "Max Fee (default)",
             "Instruction 1",

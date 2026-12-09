@@ -45,7 +45,7 @@ pub(crate) struct Action {
     pub ballot: Ballot,
     /// Set when the vote draws on one stake account named by an instruction argument.
     pub stake: Option<StakeLeaf>,
-    /// Extra rows naming accounts: (label, IDL account name).
+    /// Extra instruction rows naming accounts: (label, IDL account name). Not hoisted.
     pub account_rows: &'static [(&'static str, &'static str)],
 }
 
@@ -192,13 +192,19 @@ impl Split {
         }
     }
 
+    /// A ballot on one choice is named by the Choice row alone, with no percentages.
     fn fields(&self) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
-        Ok(vec![
-            create_text_field("Choice", self.headline())?,
+        let headline = self.headline();
+        let mut fields = vec![create_text_field("Choice", headline)?];
+        if matches!(headline, "For" | "Against" | "Abstain") {
+            return Ok(fields);
+        }
+        fields.extend([
             create_text_field("For", &percent(self.for_bp))?,
             create_text_field("Against", &percent(self.against_bp))?,
             create_text_field("Abstain", &percent(self.abstain_bp))?,
-        ])
+        ]);
+        Ok(fields)
     }
 }
 
@@ -255,20 +261,11 @@ impl Stake {
         })
     }
 
-    /// An amount row has no badge, so its label carries the stake account's badge.
     fn fields(&self) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
-        let (name, badge, amount_label) = match self.ownership {
-            StakeOwnership::Signer => ("Signer's stake account", None, "Voting stake"),
-            StakeOwnership::Other => (
-                "Not the signer's stake account",
-                Some("THIRD PARTY"),
-                "Voting stake (third party)",
-            ),
-            StakeOwnership::Unknown => (
-                "Ownership not verified",
-                Some("UNVERIFIED"),
-                "Voting stake (unverified)",
-            ),
+        let (name, badge) = match self.ownership {
+            StakeOwnership::Signer => ("Signer's stake account", None),
+            StakeOwnership::Other => ("Not the signer's stake account", Some("THIRD PARTY")),
+            StakeOwnership::Unknown => ("Ownership not verified", Some("UNVERIFIED")),
         };
         let mut fields = vec![create_address_field(
             "Stake account",
@@ -288,12 +285,22 @@ impl Stake {
                 Some("UNVERIFIED"),
             )?);
         }
-        fields.push(create_amount_field(
-            amount_label,
+        fields.push(self.amount_field()?);
+        Ok(fields)
+    }
+
+    /// An amount row has no badge, so its label carries the stake account's badge.
+    fn amount_field(&self) -> Result<AnnotatedPayloadField, VisualSignError> {
+        let label = match self.ownership {
+            StakeOwnership::Signer => "Voting stake",
+            StakeOwnership::Other => "Voting stake (third party)",
+            StakeOwnership::Unknown => "Voting stake (unverified)",
+        };
+        create_amount_field(
+            label,
             &format_token_amount(self.amount, self.leaf.decimals),
             self.leaf.symbol,
-        )?);
-        Ok(fields)
+        )
     }
 }
 
@@ -359,6 +366,7 @@ impl<'a> Vote<'a> {
     }
 
     /// Only when the signer is the fee payer, since the hoisted From row names the fee payer.
+    /// The accounts the vote draws on stay in the instruction rows.
     fn summary(
         &self,
         instruction: &ParsedInstruction,
@@ -368,8 +376,14 @@ impl<'a> Vote<'a> {
         if self.signer != context.sender().account_key || !self.hoistable() {
             return None;
         }
-        let mut fields = vec![self.program_field(program_id).ok()?];
-        fields.extend(self.vote_fields().ok()?);
+        let mut fields = vec![
+            self.program_field(program_id).ok()?,
+            self.proposal.field().ok()?,
+        ];
+        fields.extend(self.split.fields().ok()?);
+        if let Some(stake) = &self.stake {
+            fields.push(stake.amount_field().ok()?);
+        }
         fields.push(create_text_field("Instruction", &instruction.instruction_name).ok()?);
         Some(TransactionSummary {
             title: self.title(),
@@ -396,18 +410,6 @@ impl<'a> Vote<'a> {
     }
 
     /// Ordered by what an approver confirms first: which proposal, which way, whose power.
-    fn vote_fields(&self) -> Result<Vec<AnnotatedPayloadField>, VisualSignError> {
-        let mut fields = vec![self.proposal.field()?];
-        fields.extend(self.split.fields()?);
-        for row in &self.rows {
-            fields.push(row.field()?);
-        }
-        if let Some(stake) = &self.stake {
-            fields.extend(stake.fields()?);
-        }
-        Ok(fields)
-    }
-
     fn condensed_fields(
         &self,
         program_id: &str,
@@ -416,8 +418,15 @@ impl<'a> Vote<'a> {
             self.program_field(program_id)?,
             create_text_field("Action", self.action.label)?,
             create_address_field("Signer", &self.signer, None, None, None, None)?,
+            self.proposal.field()?,
         ];
-        fields.extend(self.vote_fields()?);
+        fields.extend(self.split.fields()?);
+        for row in &self.rows {
+            fields.push(row.field()?);
+        }
+        if let Some(stake) = &self.stake {
+            fields.extend(stake.fields()?);
+        }
         Ok(fields)
     }
 }
@@ -521,6 +530,37 @@ mod tests {
         assert_eq!(split(0, 10_000, 0).headline(), "Against");
         assert_eq!(split(0, 0, 10_000).headline(), "Abstain");
         assert_eq!(split(23, 9_919, 58).headline(), "Split");
+    }
+
+    fn labels(split: Split) -> Vec<String> {
+        let fields = split.fields().unwrap();
+        fields
+            .iter()
+            .map(|f| f.signable_payload_field.label().clone())
+            .collect()
+    }
+
+    /// A ballot on one choice shows that choice alone; any other ballot shows each part.
+    #[test]
+    fn test_percentages_only_for_a_ballot_on_more_than_one_choice() {
+        for ballot in [
+            split(10_000, 0, 0),
+            split(0, 10_000, 0),
+            split(0, 0, 10_000),
+        ] {
+            assert_eq!(labels(ballot), ["Choice"], "{ballot:?}");
+        }
+        for ballot in [
+            split(23, 9_919, 58),
+            split(10_000, 1, 0),
+            split(6_000, 3_000, 0),
+        ] {
+            assert_eq!(
+                labels(ballot),
+                ["Choice", "For", "Against", "Abstain"],
+                "{ballot:?}"
+            );
+        }
     }
 
     /// A ballot the program rejects is never read as a choice, also when a term overflows.

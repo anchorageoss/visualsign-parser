@@ -10,9 +10,12 @@ four vote instructions are covered: `cast_vote` and `modify_vote` for a
 validator, `cast_vote_override` and `modify_vote_override` for a staker who
 votes with one stake account. Each view shows the proposal address, the choice
 (`For`, `Against`, `Abstain` or `Split`, in the `Choice` row), the for, against
-and abstain parts as percentages, and the validator vote account. A staker's
-vote also shows the stake account and its voting stake in SOL, with a check
-that the stake proof in the instruction names the signer as the voting wallet.
+and abstain parts as percentages unless the whole vote goes to one choice, and
+the validator vote account. A staker's vote also shows the stake account and
+its voting stake in SOL, with a check that the stake proof in the instruction
+names the signer as the voting wallet. The rows on the transaction itself do
+not include the validator vote account or the stake account; the instruction
+rows keep them.
 When the check fails, the voting stake row says so in its label, and a proof
 for another stake account shows that account too. A split that does not total
 100% is flagged. A vote carries the proposal's address only, so no row shows

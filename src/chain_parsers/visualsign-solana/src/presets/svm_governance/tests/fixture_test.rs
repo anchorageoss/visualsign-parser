@@ -110,8 +110,8 @@ fn test_every_vote_fixture() {
     }
 }
 
-/// A staker's vote names the program, the proposal, the choice with its breakdown, the
-/// validator whose vote it overrides, and the signer's own stake account with its stake.
+/// A staker's vote names the program, the proposal, the choice (one choice: no percentages),
+/// the validator whose vote it overrides, and the signer's own stake account with its stake.
 #[test]
 fn test_vote_override_condensed_view_is_typed() {
     let layout = render(&fixture("cast_vote_override_for"));
@@ -124,9 +124,6 @@ fn test_vote_override_condensed_view_is_typed() {
             "Signer",
             "Proposal",
             "Choice",
-            "For",
-            "Against",
-            "Abstain",
             "Validator vote account",
             "Stake account",
             "Voting stake",
@@ -146,9 +143,6 @@ fn test_vote_override_condensed_view_is_typed() {
     assert_eq!(badge, None);
 
     assert_eq!(condensed_value(&layout, "Choice").unwrap(), "For");
-    assert_eq!(condensed_value(&layout, "For").unwrap(), "100%");
-    assert_eq!(condensed_value(&layout, "Against").unwrap(), "0%");
-    assert_eq!(condensed_value(&layout, "Abstain").unwrap(), "0%");
 
     let (address, _, badge) = address_row(&layout, "Validator vote account");
     assert_eq!(address, "9RXDftY5xyhtYyzk4z7U9ddvBF2Z8DMfXmV6P6du9dxS");
