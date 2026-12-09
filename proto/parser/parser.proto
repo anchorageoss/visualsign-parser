@@ -20,9 +20,10 @@ enum Chain {
   CHAIN_TRON = 5;
   CHAIN_NEAR = 6;
   CHAIN_ZCASH = 7;
+  CHAIN_HYPERLIQUID = 9;
 
-  // Reserve space for future chains
-  reserved 8 to 998;
+  // Reserve space for future chains. 8 is held for a chain in review.
+  reserved 8, 10 to 998;
 
   // Custom for extensibility
   CHAIN_CUSTOM = 999;
