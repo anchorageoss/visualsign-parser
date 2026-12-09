@@ -8145,6 +8145,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinocchio-system"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3ae2ee67b42e2ac797dd88312da473c895660e270d8093e0ba2749b885b5778"
+dependencies = [
+ "pinocchio",
+ "solana-address 2.9.0",
+]
+
+[[package]]
+name = "pinocchio-transfer-hook-interface"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd99db011e067bbdfd159ffa381eae378e24d68e7bdf18ef50abdbd1052c3cf2"
+dependencies = [
+ "solana-account-view",
+ "solana-address 2.9.0",
+ "solana-instruction-view",
+ "solana-program-error 3.0.1",
+ "spl-discriminator 0.5.2",
+ "spl-list-view",
+ "spl-tlv-account-resolution 0.11.4",
+ "spl-type-length-value 0.9.1",
+]
+
+[[package]]
 name = "pkcs1"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12078,6 +12104,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-rent"
+version = "4.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e7c7590d4e53446a00c363783d98199d8c8f5099ca60eaf2a0f1f50d0e7a31e"
+dependencies = [
+ "solana-get-sysvar",
+ "solana-sdk-ids 3.1.0",
+ "solana-sdk-macro 3.0.1",
+ "solana-sysvar-id 3.1.0",
+]
+
+[[package]]
 name = "solana-rent-collector"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13289,7 +13327,7 @@ dependencies = [
  "merlin",
  "num-derive 0.4.2",
  "num-traits",
- "rand 0.8.5",
+ "rand 0.8.6",
  "serde",
  "serde_derive",
  "serde_json",
@@ -13530,9 +13568,9 @@ dependencies = [
 
 [[package]]
 name = "spl-elgamal-registry-interface"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee44791bc24c74bdb07cbaa419a1a34cf4d67132bba51e198bd92d332cc26b92"
+checksum = "4d1731d3a677755aae3ae15504e0535d970c6210da772332a889ae3ba3614a9b"
 dependencies = [
  "bytemuck",
  "solana-address 2.9.0",
@@ -13541,7 +13579,7 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "solana-zk-elgamal-proof-interface",
  "solana-zk-sdk-pod",
- "spl-token-confidential-transfer-proof-extraction 0.6.1",
+ "spl-token-confidential-transfer-proof-extraction 0.7.0",
 ]
 
 [[package]]
@@ -13871,16 +13909,20 @@ dependencies = [
 
 [[package]]
 name = "spl-token-2022"
-version = "11.1.0"
+version = "12.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c9029f079d1e374e7a895b9b3b4113247f68953cf5342f5bfd4ec82d94e7c03"
+checksum = "d81aecc93603e0f4366eee5d67b0779677e03e25401d2b418ad5c49039222e70"
 dependencies = [
  "bytemuck",
  "num_enum 0.7.6",
+ "pinocchio",
+ "pinocchio-system",
+ "pinocchio-transfer-hook-interface",
  "solana-account-info 3.1.1",
  "solana-address 2.9.0",
  "solana-clock 3.2.1",
  "solana-cpi 3.1.0",
+ "solana-get-sysvar",
  "solana-instruction 3.5.1",
  "solana-msg 3.1.0",
  "solana-nullable",
@@ -13889,7 +13931,7 @@ dependencies = [
  "solana-program-memory 3.1.0",
  "solana-program-option 3.1.0",
  "solana-program-pack 3.1.0",
- "solana-rent 3.1.0",
+ "solana-rent 4.5.0",
  "solana-sdk-ids 3.1.0",
  "solana-security-txt",
  "solana-system-interface 3.3.0",
@@ -13901,7 +13943,7 @@ dependencies = [
  "spl-memo-interface",
  "spl-token-2022-interface",
  "spl-token-confidential-transfer-ciphertext-arithmetic 0.5.1",
- "spl-token-confidential-transfer-proof-extraction 0.6.1",
+ "spl-token-confidential-transfer-proof-extraction 0.7.0",
  "spl-token-group-interface 0.7.2",
  "spl-token-metadata-interface 1.0.1",
  "spl-transfer-hook-interface 2.1.0",
@@ -16011,7 +16053,7 @@ dependencies = [
  "solana_parser",
  "solana_test_utils",
  "spl-stake-pool",
- "spl-token-2022 11.1.0",
+ "spl-token-2022 12.0.0",
  "spl-token-2022-interface",
  "spl-token-interface",
  "thiserror 2.0.21",

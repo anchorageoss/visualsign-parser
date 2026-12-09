@@ -8,7 +8,7 @@
 // as elsewhere in visualsign-solana). Two oracles are used:
 //
 // - `interface_decode`: `TokenInstruction::unpack` / `TransferFeeInstruction::unpack`
-//   from spl-token-2022 11 (spl-token-2022-interface 3.1). The preset is built
+//   from spl-token-2022-interface 4 (spl-token-2022 12). The preset is built
 //   on these, so they say what it *should* decode and with which fields. They
 //   are lenient (they ignore trailing bytes), so they are not ground truth:
 //   `should_decode` adds the program's exact-length rule and its fee <= amount
@@ -228,7 +228,7 @@ fn interface_decode(data: &[u8]) -> Option<Want> {
 /// Whether the Token-2022 program itself decodes `data` (see module docs).
 fn program_decodes(data: &[u8]) -> bool {
     let program_id = spl_token_2022::id();
-    match spl_token_2022::processor::Processor::process(&program_id, &[], data) {
+    match spl_token_2022::processor::Processor::process(&program_id, &mut [], data) {
         Ok(()) => panic!("no-account call succeeded for {data:02x?}"),
         Err(e) => matches!(e, ProgramError::NotEnoughAccountKeys),
     }

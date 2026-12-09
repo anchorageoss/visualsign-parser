@@ -2942,6 +2942,7 @@ dependencies = [
  "serde-big-array",
  "serde_derive",
  "solana-sanitize 3.0.1",
+ "wincode",
 ]
 
 [[package]]
@@ -4319,6 +4320,10 @@ version = "0.0.0"
 dependencies = [
  "bincode",
  "libfuzzer-sys",
+ "solana-hash 4.7.0",
+ "solana-message 6.0.0",
+ "solana-pubkey 4.4.0",
+ "solana-signature 3.6.0",
  "solana-transaction 6.0.0",
  "visualsign",
  "visualsign-solana",
