@@ -403,6 +403,7 @@ pub enum Chain {
     Tron = 5,
     Near = 6,
     Zcash = 7,
+    Hyperliquid = 9,
     /// Custom for extensibility
     Custom = 999,
 }
@@ -421,6 +422,7 @@ impl Chain {
             Chain::Tron => "CHAIN_TRON",
             Chain::Near => "CHAIN_NEAR",
             Chain::Zcash => "CHAIN_ZCASH",
+            Chain::Hyperliquid => "CHAIN_HYPERLIQUID",
             Chain::Custom => "CHAIN_CUSTOM",
         }
     }
@@ -435,6 +437,7 @@ impl Chain {
             "CHAIN_TRON" => Some(Self::Tron),
             "CHAIN_NEAR" => Some(Self::Near),
             "CHAIN_ZCASH" => Some(Self::Zcash),
+            "CHAIN_HYPERLIQUID" => Some(Self::Hyperliquid),
             "CHAIN_CUSTOM" => Some(Self::Custom),
             _ => None,
         }

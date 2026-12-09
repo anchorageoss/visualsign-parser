@@ -21,6 +21,8 @@ metrics = { path = "../../metrics" }
 visualsign = {workspace = true}
 visualsign-bitcoin = { path = "../../chain_parsers/visualsign-bitcoin", optional = true }
 visualsign-ethereum = { path = "../../chain_parsers/visualsign-ethereum", optional = true }
+# no default features: the CLI plugin (clap, parser_cli_core) stays out of parser_app.
+visualsign-hyperliquid = { path = "../../chain_parsers/visualsign-hyperliquid", optional = true, default-features = false }
 visualsign-near = { path = "../../chain_parsers/visualsign-near", optional = true }
 visualsign-solana = { path = "../../chain_parsers/visualsign-solana", optional = true }
 visualsign-sui = { path = "../../chain_parsers/visualsign-sui", optional = true }
@@ -44,8 +46,16 @@ thiserror = "2.0.12"
 default = ["bitcoin", "ethereum", "near", "solana", "sui", "tron", "unspecified"]
 bitcoin = ["dep:visualsign-bitcoin"]
 ethereum = ["dep:visualsign-ethereum"]
+# Opt-in, not in `default`: enable with `--features hyperliquid` (and add it to
+# CHAIN_FEATURES in the Containerfiles) for a deployment that serves Hyperliquid.
+hyperliquid = ["dep:visualsign-hyperliquid"]
 near = ["dep:visualsign-near"]
 solana = ["dep:visualsign-solana"]
+# NEAR Intents carried in a Solana message. Opt-in, not in `default`: it links
+# visualsign-intents into the Solana path (near-sdk, near-crypto,
+# secp256k1-sys). Without it, such a message is refused, not shown as text.
+# NEAR's own intents rendering is part of `near` and unaffected.
+solana-intents = ["solana", "visualsign-solana/intents"]
 sui = ["dep:visualsign-sui"]
 tron = ["dep:visualsign-tron"]
 unspecified = ["dep:visualsign-unspecified"]

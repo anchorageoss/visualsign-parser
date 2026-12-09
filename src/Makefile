@@ -24,7 +24,7 @@ PARSER_APP_CHAINS := $(sort $(patsubst visualsign-%,%,$(notdir $(wildcard chain_
 # derived from chain_parsers/* -- parser_cli only wires up chains that have a
 # ChainPlugin registered (see parser/cli/src/), which sui and unspecified
 # don't yet, so a subset is the actual rule and a literal list says so.
-PARSER_CLI_CHAINS := bitcoin ethereum near solana tron zcash
+PARSER_CLI_CHAINS := bitcoin ethereum hyperliquid near solana tron zcash
 
 .PHONY: all
 all: generated
@@ -49,8 +49,13 @@ test: build
 	@# diagnostics OFF: production payload shape (parser_app, integration, others).
 	cargo test --no-fail-fast --workspace --exclude parser_cli --all-targets
 	cargo test --no-fail-fast -p visualsign-solana --no-default-features --lib
+	@# hyperliquid is opt-in for parser_app (not in `default`), so its registry
+	@# wiring is only compiled, and tested, with the feature named explicitly.
+	cargo test --no-fail-fast -p parser_app --features hyperliquid --lib
 	@# diagnostics ON: parser_cli + lib tests gated behind the feature.
 	cargo test --no-fail-fast -p parser_cli --all-targets
+	@# Solana intents are opt-in (solana-intents); run the CLI fixtures with them.
+	cargo test --no-fail-fast -p parser_cli --features solana-intents --test cli_test
 	@# zcash is not a default feature, but visualsign-zcash is consumed as a
 	@# library elsewhere; run the CLI's zcash fixtures with every chain on.
 	cargo test --no-fail-fast -p parser_cli --features zcash --all-targets
@@ -63,6 +68,12 @@ test: build
 	@# visualsign-intents and so is out of reach of this crate's cfg(test).
 	cargo test --no-fail-fast -p visualsign-near --features dev-signing --lib
 	cargo test --no-fail-fast -p visualsign-solana --features diagnostics --lib
+	@# intents ON: the message path that renders a DefusePayload carried by a
+	@# Solana signature rather than a NEAR one.
+	cargo test --no-fail-fast -p visualsign-solana --features intents --lib
+	@# intents and diagnostics ON together: intents findings render as
+	@# Diagnostic fields only if diagnostics reaches visualsign-intents.
+	cargo test --no-fail-fast -p visualsign-solana --features intents,diagnostics --lib
 
 # Solana preset sources, which `cargo fmt` cannot reach. `presets/mod.rs`
 # declares its submodules through `include!(concat!(env!("OUT_DIR"), ...))`, a
@@ -131,15 +142,17 @@ lint: fmt-check lint-shell
 	cargo clippy --version
 	cargo clippy --workspace --exclude parser_cli --all-targets -- -D warnings
 	cargo clippy -p parser_cli --all-targets -- -D warnings
+	cargo clippy -p parser_cli --features solana-intents --all-targets -- -D warnings
 	cargo clippy -p parser_cli --features zcash --all-targets -- -D warnings
 	cargo clippy -p visualsign --features diagnostics --lib -- -D warnings
 	cargo clippy -p parser_cli_core --features diagnostics --lib -- -D warnings
 	cargo clippy -p visualsign-near --features diagnostics --lib -- -D warnings
+	cargo clippy -p parser_app --features hyperliquid --all-targets -- -D warnings
 	cargo clippy -p visualsign-solana --features diagnostics --lib -- -D warnings
 
 # Library crates that must build for Apple Silicon (iOS device) with no
 # C/C++/asm in the dependency tree. Add a chain here once its crate passes.
-APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified
+APPLE_NO_C_CRATES := visualsign visualsign-ethereum visualsign-tron visualsign-unspecified visualsign-hyperliquid
 
 .PHONY: apple-silicon-check
 apple-silicon-check:
@@ -147,6 +160,9 @@ apple-silicon-check:
 	@# `false` turns a C dependency into a build failure. Run on an Apple
 	@# Silicon macOS host (CI: macos-latest), which also runs the tests natively.
 	CC=/usr/bin/false CXX=/usr/bin/false cargo build --lib --target aarch64-apple-ios $(addprefix -p ,$(APPLE_NO_C_CRATES))
+	@# visualsign-solana is free of C only without its default features (json-parsed
+	@# pulls zstd-sys) and without `intents` (near-sdk pulls secp256k1-sys).
+	CC=/usr/bin/false CXX=/usr/bin/false cargo build --lib --target aarch64-apple-ios -p visualsign-solana --no-default-features
 	cargo test --no-fail-fast $(addprefix -p ,$(APPLE_NO_C_CRATES))
 
 .PHONY: narrow-build-check
@@ -178,6 +194,9 @@ narrow-build-check:
 		cargo check -p parser_app --no-default-features --features $$c; \
 		cargo clippy -p parser_app --no-default-features --features $$c --all-targets -- -D warnings; \
 	done
+	@# Opt-in extras that are not a chain of their own.
+	cargo check -p parser_app --no-default-features --features solana-intents
+	cargo clippy -p parser_app --no-default-features --features solana-intents --all-targets -- -D warnings
 	make dev-signing-absent-check
 
 .PHONY: parser-cli-narrow-build-check

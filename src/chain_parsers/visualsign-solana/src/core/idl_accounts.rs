@@ -37,11 +37,14 @@ pub(crate) fn flattened_account_names(instruction: &IdlInstruction) -> Vec<Strin
 /// `named` is a `BTreeMap` for deterministic iteration order (rendered output
 /// feeds the payload hash). `remaining` holds the transaction's accounts past
 /// the IDL's flattened list, in order, for presets to render as
-/// [`remaining_account_label`] fields.
+/// [`remaining_account_label`] fields. `complete` is false when fewer accounts
+/// than the flattened IDL list were passed (omitted optionals), so the names
+/// may be misaligned.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct NamedIdlAccounts {
     pub named: BTreeMap<String, String>,
     pub remaining: Vec<String>,
+    pub complete: bool,
 }
 
 /// Name an instruction's accounts by position against the flattened IDL list.
@@ -63,7 +66,11 @@ pub(crate) fn name_idl_accounts(
         named.insert(name.clone(), account.clone());
     }
     let remaining = accounts.iter().skip(names.len()).cloned().collect();
-    NamedIdlAccounts { named, remaining }
+    NamedIdlAccounts {
+        named,
+        remaining,
+        complete: accounts.len() >= names.len(),
+    }
 }
 
 /// Human-readable label for an account the IDL does not name.
@@ -253,7 +260,7 @@ mod tests {
             "build.rs should discover at least one preset IDL"
         );
 
-        for (preset_name, idl_json) in crate::PRESET_IDLS {
+        for (preset_name, _idl_file, idl_json) in crate::PRESET_IDLS {
             let idl = decode_idl_data(idl_json)
                 .unwrap_or_else(|e| panic!("preset {preset_name}: IDL should decode: {e}"));
             for ix in &idl.instructions {
