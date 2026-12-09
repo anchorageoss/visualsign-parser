@@ -474,10 +474,14 @@ fn segwit_v0_without_prev_tx_flags_fee_unverified() {
 
 #[test]
 fn all_taproot_inputs_bind_the_fee() {
+    // witness_utxo amounts only: shown, but as enforced by the BIP-341
+    // signature rather than verified.
     let json = json_of(&p2tr_single_sig());
     assert!(!json.contains("unverified: input amounts"), "{json}");
     assert!(
-        json.contains(r#""FallbackText":"0.00001000 BTC""#),
+        json.contains(
+            r#""FallbackText":"0.00001000 BTC (claimed; enforced by BIP-341 signature)","Label":"Fee""#
+        ),
         "{json}"
     );
     assert!(!json.contains("claims change"));
@@ -548,6 +552,48 @@ fn tampered_non_witness_utxo_error_names_the_cause() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("witness_utxo disagrees"), "{err}");
+}
+
+/// A P2SH prevout spent with `witness_utxo` only, whose `redeem_script` is given.
+fn p2sh_witness_utxo_with_redeem(redeem: ScriptBuf) -> Psbt {
+    let prev = prev_tx(ScriptBuf::new_p2sh(&redeem.script_hash()), 100_000, 7);
+    let mut p = spend(&prev, vec![txout(p2wpkh("m/84'/0'/5'/0/0"), 99_000)]);
+    p.inputs[0].witness_utxo = Some(prev.output[0].clone());
+    p.inputs[0].redeem_script = Some(redeem);
+    p
+}
+
+#[test]
+fn p2sh_shaped_redeem_script_with_witness_utxo_is_rejected() {
+    // BIP-174's signer applies the witness-program check to the redeem script.
+    // A redeem script that is itself P2SH-shaped is not a witness program, so a
+    // witness_utxo for it must be refused like any other non-witness spend.
+    let p2sh_shaped = ScriptBuf::new_p2sh(&ScriptBuf::new().script_hash());
+    let err = convert_with(
+        &encode(&p2sh_witness_utxo_with_redeem(p2sh_shaped)),
+        Network::Bitcoin,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("witness_utxo given for a non-witness input"),
+        "{err}"
+    );
+}
+
+#[test]
+fn p2sh_wrapped_segwit_redeem_script_with_witness_utxo_is_accepted() {
+    let p = p2sh_witness_utxo_with_redeem(p2wpkh("m/49'/0'/0'/0/0"));
+    convert_with(&encode(&p), Network::Bitcoin).unwrap();
+}
+
+#[test]
+fn p2sh_prevout_without_redeem_script_is_not_refused() {
+    // Without a redeem_script the P2SH prevout may wrap a segwit program the
+    // PSBT doesn't reveal, so the witness-program check can't be applied.
+    let mut p = p2sh_witness_utxo_with_redeem(p2wpkh("m/49'/0'/0'/0/0"));
+    p.inputs[0].redeem_script = None;
+    convert_with(&encode(&p), Network::Bitcoin).unwrap();
 }
 
 #[test]
@@ -748,14 +794,16 @@ fn anyonecanpay_leaves_prev_tx_verified_fees_unverified() {
 }
 
 #[test]
-fn explicit_all_and_default_sighashes_keep_taproot_fee_verified() {
+fn explicit_all_and_default_sighashes_keep_taproot_fee_signature_bound() {
     for sighash in [TapSighashType::Default, TapSighashType::All] {
         let mut p = p2tr_single_sig();
         p.inputs[0].sighash_type = Some(sighash.into());
         let json = json_of(&p);
         assert!(!json.contains("unverified:"), "{json}");
         assert!(
-            json.contains(r#""FallbackText":"0.00001000 BTC","Label":"Fee""#),
+            json.contains(
+                r#""FallbackText":"0.00001000 BTC (claimed; enforced by BIP-341 signature)","Label":"Fee""#
+            ),
             "{json}"
         );
     }
@@ -954,8 +1002,14 @@ fn review_money_range_is_enforced_for_values_and_totals() {
         previous_output: OutPoint::new(Txid::all_zeros(), 1),
         ..p.unsigned_tx.input[0].clone()
     });
+    let segwit_script = p.inputs[0]
+        .witness_utxo
+        .as_ref()
+        .unwrap()
+        .script_pubkey
+        .clone();
     p.inputs.push(bitcoin::psbt::Input {
-        witness_utxo: Some(txout(ScriptBuf::new(), 1)),
+        witness_utxo: Some(txout(segwit_script, 1)),
         ..Default::default()
     });
     assert!(

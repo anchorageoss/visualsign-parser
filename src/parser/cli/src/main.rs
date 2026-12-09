@@ -56,6 +56,10 @@ pub(crate) struct ChainArgs {
     #[cfg(feature = "zcash")]
     #[command(flatten)]
     pub(crate) zcash: visualsign_zcash::ZcashArgs,
+
+    #[cfg(feature = "hyperliquid")]
+    #[command(flatten)]
+    pub(crate) hyperliquid: visualsign_hyperliquid::HyperliquidArgs,
 }
 
 impl ChainArgs {
@@ -86,6 +90,10 @@ impl ChainArgs {
         #[cfg(feature = "zcash")]
         plugins.push(Box::new(visualsign_zcash::ZcashPlugin::new(
             self.zcash.clone(),
+        )));
+        #[cfg(feature = "hyperliquid")]
+        plugins.push(Box::new(visualsign_hyperliquid::HyperliquidPlugin::new(
+            self.hyperliquid.clone(),
         )));
         plugins
     }

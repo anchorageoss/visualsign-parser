@@ -98,6 +98,7 @@ define_networks! {
         SEPOLIA = 11155111 => "Ethereum Sepolia", "ETH",
         GOERLI = 5 => "Ethereum Goerli (deprecated)", "ETH",
         HOLESKY = 17000 => "Ethereum Holesky", "ETH",
+        HOODI = 560048 => "Ethereum Hoodi", "ETH",
     },
     bsc {
         MAINNET = 56 => "BNB Smart Chain Mainnet", "BNB",
@@ -148,6 +149,7 @@ define_networks! {
     // L2 Chains - ZK Rollups
     zksync {
         MAINNET = 324 => "zkSync Era", "ETH",
+        SEPOLIA = 300 => "zkSync Sepolia", "ETH",
     },
     linea {
         MAINNET = 59144 => "Linea", "ETH",
@@ -162,6 +164,89 @@ define_networks! {
     },
     unichain {
         MAINNET = 130 => "Unichain", "ETH",
+    },
+
+    // L2 Chains - ETH as the fee-paying asset
+    shape {
+        MAINNET = 360 => "Shape", "ETH",
+    },
+    morph {
+        MAINNET = 2818 => "Morph", "ETH",
+    },
+    megaeth {
+        MAINNET = 4326 => "MegaETH", "ETH",
+        SEPOLIA = 6343 => "MegaETH Sepolia", "ETH",
+    },
+    robinhood {
+        MAINNET = 4663 => "Robinhood Chain", "ETH",
+    },
+    ink {
+        MAINNET = 57073 => "Ink", "ETH",
+        SEPOLIA = 763373 => "Ink Sepolia", "ETH",
+    },
+    bob {
+        MAINNET = 60808 => "BOB", "ETH",
+        SEPOLIA = 808813 => "BOB Sepolia", "ETH",
+    },
+    doma {
+        MAINNET = 97477 => "Doma", "ETH",
+    },
+    gensyn {
+        MAINNET = 685689 => "Gensyn", "ETH",
+        SEPOLIA = 685685 => "Gensyn Sepolia", "ETH",
+    },
+
+    // EVM chains with their own fee-paying asset
+    xdc {
+        MAINNET = 50 => "XDC Network", "XDC",
+    },
+    monad {
+        MAINNET = 143 => "Monad", "MON",
+        TESTNET = 10143 => "Monad Testnet", "MON",
+    },
+    camp {
+        MAINNET = 484 => "Camp", "CAMP",
+    },
+    stable {
+        MAINNET = 988 => "Stable", "USDT0",
+    },
+    hyperevm {
+        MAINNET = 999 => "HyperEVM", "HYPE",
+        TESTNET = 998 => "HyperEVM Testnet", "HYPE",
+    },
+    sei {
+        MAINNET = 1329 => "Sei", "SEI",
+        TESTNET = 1328 => "Sei Testnet", "SEI",
+    },
+    vana {
+        MAINNET = 1480 => "Vana", "VANA",
+        MOKSHA = 14800 => "Vana Moksha Testnet", "VANA",
+    },
+    pharos {
+        MAINNET = 1672 => "Pharos", "PROS",
+        TESTNET = 688689 => "Pharos Testnet", "PROS",
+    },
+    citrea {
+        MAINNET = 4114 => "Citrea", "cBTC",
+        TESTNET = 5115 => "Citrea Testnet", "cBTC",
+    },
+    arc {
+        MAINNET = 5042 => "Arc", "USDC",
+    },
+    plasma {
+        MAINNET = 9745 => "Plasma", "XPL",
+    },
+    mezo {
+        MAINNET = 31612 => "Mezo", "BTC",
+    },
+    adi {
+        MAINNET = 36900 => "ADI Chain", "ADI",
+    },
+    etherlink {
+        MAINNET = 42793 => "Etherlink", "XTZ",
+    },
+    plume {
+        MAINNET = 98866 => "Plume", "PLUME",
     },
 }
 
@@ -249,7 +334,7 @@ pub fn extract_chain_id_from_metadata(
 mod tests {
     use super::*;
 
-    // All 28 networks for parametrized testing: (chain_id, network_id, display_name, fee_paying_asset_symbol)
+    // Every network, for parametrized testing: (chain_id, network_id, display_name, fee_paying_asset_symbol)
     const ALL_NETWORKS: &[(u64, &str, &str, &str)] = &[
         (
             id::ethereum::MAINNET,
@@ -359,6 +444,96 @@ mod tests {
         (id::scroll::MAINNET, "SCROLL_MAINNET", "Scroll", "ETH"),
         (id::zora::MAINNET, "ZORA_MAINNET", "Zora", "ETH"),
         (id::unichain::MAINNET, "UNICHAIN_MAINNET", "Unichain", "ETH"),
+        (
+            id::ethereum::HOODI,
+            "ETHEREUM_HOODI",
+            "Ethereum Hoodi",
+            "ETH",
+        ),
+        (
+            id::zksync::SEPOLIA,
+            "ZKSYNC_SEPOLIA",
+            "zkSync Sepolia",
+            "ETH",
+        ),
+        (id::shape::MAINNET, "SHAPE_MAINNET", "Shape", "ETH"),
+        (id::morph::MAINNET, "MORPH_MAINNET", "Morph", "ETH"),
+        (id::megaeth::MAINNET, "MEGAETH_MAINNET", "MegaETH", "ETH"),
+        (
+            id::megaeth::SEPOLIA,
+            "MEGAETH_SEPOLIA",
+            "MegaETH Sepolia",
+            "ETH",
+        ),
+        (
+            id::robinhood::MAINNET,
+            "ROBINHOOD_MAINNET",
+            "Robinhood Chain",
+            "ETH",
+        ),
+        (id::ink::MAINNET, "INK_MAINNET", "Ink", "ETH"),
+        (id::ink::SEPOLIA, "INK_SEPOLIA", "Ink Sepolia", "ETH"),
+        (id::bob::MAINNET, "BOB_MAINNET", "BOB", "ETH"),
+        (id::bob::SEPOLIA, "BOB_SEPOLIA", "BOB Sepolia", "ETH"),
+        (id::doma::MAINNET, "DOMA_MAINNET", "Doma", "ETH"),
+        (id::gensyn::MAINNET, "GENSYN_MAINNET", "Gensyn", "ETH"),
+        (
+            id::gensyn::SEPOLIA,
+            "GENSYN_SEPOLIA",
+            "Gensyn Sepolia",
+            "ETH",
+        ),
+        (id::xdc::MAINNET, "XDC_MAINNET", "XDC Network", "XDC"),
+        (id::monad::MAINNET, "MONAD_MAINNET", "Monad", "MON"),
+        (id::monad::TESTNET, "MONAD_TESTNET", "Monad Testnet", "MON"),
+        (id::camp::MAINNET, "CAMP_MAINNET", "Camp", "CAMP"),
+        (id::stable::MAINNET, "STABLE_MAINNET", "Stable", "USDT0"),
+        (
+            id::hyperevm::MAINNET,
+            "HYPEREVM_MAINNET",
+            "HyperEVM",
+            "HYPE",
+        ),
+        (
+            id::hyperevm::TESTNET,
+            "HYPEREVM_TESTNET",
+            "HyperEVM Testnet",
+            "HYPE",
+        ),
+        (id::sei::MAINNET, "SEI_MAINNET", "Sei", "SEI"),
+        (id::sei::TESTNET, "SEI_TESTNET", "Sei Testnet", "SEI"),
+        (id::vana::MAINNET, "VANA_MAINNET", "Vana", "VANA"),
+        (
+            id::vana::MOKSHA,
+            "VANA_MOKSHA",
+            "Vana Moksha Testnet",
+            "VANA",
+        ),
+        (id::pharos::MAINNET, "PHAROS_MAINNET", "Pharos", "PROS"),
+        (
+            id::pharos::TESTNET,
+            "PHAROS_TESTNET",
+            "Pharos Testnet",
+            "PROS",
+        ),
+        (id::citrea::MAINNET, "CITREA_MAINNET", "Citrea", "cBTC"),
+        (
+            id::citrea::TESTNET,
+            "CITREA_TESTNET",
+            "Citrea Testnet",
+            "cBTC",
+        ),
+        (id::arc::MAINNET, "ARC_MAINNET", "Arc", "USDC"),
+        (id::plasma::MAINNET, "PLASMA_MAINNET", "Plasma", "XPL"),
+        (id::mezo::MAINNET, "MEZO_MAINNET", "Mezo", "BTC"),
+        (id::adi::MAINNET, "ADI_MAINNET", "ADI Chain", "ADI"),
+        (
+            id::etherlink::MAINNET,
+            "ETHERLINK_MAINNET",
+            "Etherlink",
+            "XTZ",
+        ),
+        (id::plume::MAINNET, "PLUME_MAINNET", "Plume", "PLUME"),
     ];
 
     #[test]
