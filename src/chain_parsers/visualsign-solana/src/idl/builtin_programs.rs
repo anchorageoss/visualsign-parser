@@ -442,26 +442,28 @@ pub fn preset_idl_records()
     })
 }
 
+/// Program id each preset IDL JSON is registered under, keyed by the IDL JSON
+/// itself, from the `ENTRIES` list in `preset_idl_configs`. Test-only: the
+/// provenance tests and the `preset_conventions` gate join `PRESET_IDLS` on it.
+#[cfg(test)]
+pub(crate) fn idl_json_program_ids() -> std::collections::BTreeMap<&'static str, &'static str> {
+    preset_idl_configs()
+        .iter()
+        .filter_map(|(program_id, config)| {
+            let solana_parser::CustomIdl::Json(json) = &config.idl else {
+                return None;
+            };
+            Some((json.as_str(), program_id.as_str()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::collections::BTreeSet;
-
-    /// Program id each preset IDL JSON is registered under, keyed by the IDL
-    /// JSON itself, from the `ENTRIES` list in `preset_idl_configs`.
-    fn idl_json_program_ids() -> BTreeMap<&'static str, &'static str> {
-        preset_idl_configs()
-            .iter()
-            .filter_map(|(program_id, config)| {
-                let solana_parser::CustomIdl::Json(json) = &config.idl else {
-                    return None;
-                };
-                Some((json.as_str(), program_id.as_str()))
-            })
-            .collect()
-    }
 
     /// String field of a provenance record, if present and a string.
     fn record_str<'a>(record: &'a serde_json::Value, field: &str) -> Option<&'a str> {

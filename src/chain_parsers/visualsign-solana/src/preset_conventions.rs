@@ -16,6 +16,7 @@
 
 use crate::core::{InstructionVisualizer, VisualizerContext, preset_visualizers_by_name};
 use crate::idl::IdlRegistry;
+use crate::idl::builtin_programs::idl_json_program_ids;
 use solana_message::compiled_instruction::CompiledInstruction;
 use solana_parser::solana::structs::SolanaAccount;
 use solana_parser::{Idl, decode_idl_data, parse_instruction_with_idl};
@@ -107,16 +108,24 @@ fn discriminator_surfaced(
     Some(json.contains("\"Label\":\"Discriminator\""))
 }
 
-/// The first program ID the visualizer's config claims.
-fn program_id_of(visualizer: &dyn InstructionVisualizer) -> Option<Pubkey> {
+/// The program ID `idl_json` is registered under, if the visualizer's config
+/// claims it. A preset can carry several IDLs (one per program), so the program
+/// comes from the IDL, not from the preset.
+fn program_id_for(visualizer: &dyn InstructionVisualizer, idl_json: &str) -> Option<Pubkey> {
+    let program_id = *idl_json_program_ids().get(idl_json)?;
     let config = visualizer.get_config()?;
-    config.data().programs.keys().next()?.parse().ok()
+    config
+        .data()
+        .programs
+        .contains_key(program_id)
+        .then(|| program_id.parse().ok())?
 }
 
 /// One preset's result: IDL instructions whose view lacks a Discriminator field, and
 /// those the gate couldn't exercise (no zeroed encoding, or the visualizer errored).
 struct PresetAudit {
     name: String,
+    idl_file: String,
     missing: Vec<String>,
     unchecked: Vec<String>,
 }
@@ -138,17 +147,17 @@ enum Outcome {
 /// builds, so the pairs are spread over a few threads. Each thread builds its own
 /// visualizers; the decoded IDLs are shared.
 fn run_audit() -> Vec<PresetAudit> {
-    let presets: Vec<(&str, Idl)> = crate::PRESET_IDLS
+    let presets: Vec<(&str, &str, &str, Idl)> = crate::PRESET_IDLS
         .iter()
-        .map(|(name, json)| {
-            let idl = decode_idl_data(json).unwrap_or_else(|e| panic!("{name}: {e}"));
-            (*name, idl)
+        .map(|(name, idl_file, json)| {
+            let idl = decode_idl_data(json).unwrap_or_else(|e| panic!("{name}/{idl_file}: {e}"));
+            (*name, *idl_file, *json, idl)
         })
         .collect();
     let jobs: Vec<(usize, usize)> = presets
         .iter()
         .enumerate()
-        .flat_map(|(p, (_, idl))| (0..idl.instructions.len()).map(move |i| (p, i)))
+        .flat_map(|(p, (.., idl))| (0..idl.instructions.len()).map(move |i| (p, i)))
         .collect();
 
     let next = AtomicUsize::new(0);
@@ -164,15 +173,20 @@ fn run_audit() -> Vec<PresetAudit> {
                         let Some(&(p, i)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else {
                             return done;
                         };
-                        let (name, idl) = &presets[p];
+                        let (name, idl_file, json, idl) = &presets[p];
                         let (_, visualizer) = visualizers
                             .iter()
                             .find(|(n, _)| n == name)
                             .unwrap_or_else(|| {
                                 panic!("{name}: IDL JSON without a preset visualizer")
                             });
-                        let program_id = program_id_of(visualizer.as_ref())
-                            .unwrap_or_else(|| panic!("{name}: no program id"));
+                        let program_id =
+                            program_id_for(visualizer.as_ref(), json).unwrap_or_else(|| {
+                                panic!(
+                                    "{name}/{idl_file}: not registered under a program id \
+                                     the preset claims"
+                                )
+                            });
                         let outcome = match idl.instructions[i]
                             .discriminator
                             .as_deref()
@@ -207,14 +221,15 @@ fn run_audit() -> Vec<PresetAudit> {
 
     let mut report: Vec<PresetAudit> = presets
         .iter()
-        .map(|(name, _)| PresetAudit {
+        .map(|(name, idl_file, ..)| PresetAudit {
             name: name.to_string(),
+            idl_file: idl_file.to_string(),
             missing: Vec::new(),
             unchecked: Vec::new(),
         })
         .collect();
     for (p, i, outcome) in outcomes {
-        let ix_name = &presets[p].1.instructions[i].name;
+        let ix_name = &presets[p].3.instructions[i].name;
         match outcome {
             Outcome::Surfaced => {}
             Outcome::Missing => report[p].missing.push(ix_name.clone()),
@@ -229,7 +244,7 @@ fn idl_presets_surface_discriminator_for_every_instruction() {
     let failures: Vec<String> = audit()
         .iter()
         .filter(|a| !a.missing.is_empty() && !GRANDFATHERED.contains(&a.name.as_str()))
-        .map(|a| format!("{}: {:?}", a.name, a.missing))
+        .map(|a| format!("{}/{}: {:?}", a.name, a.idl_file, a.missing))
         .collect();
     assert!(
         failures.is_empty(),
@@ -245,7 +260,7 @@ fn every_idl_instruction_is_exercised() {
     let unchecked: Vec<String> = audit()
         .iter()
         .filter(|a| !a.unchecked.is_empty())
-        .map(|a| format!("{}: {:?}", a.name, a.unchecked))
+        .map(|a| format!("{}/{}: {:?}", a.name, a.idl_file, a.unchecked))
         .collect();
     assert!(
         unchecked.is_empty(),
@@ -257,12 +272,13 @@ fn every_idl_instruction_is_exercised() {
 #[test]
 fn grandfathered_presets_still_fail() {
     for name in GRANDFATHERED {
-        let entry = audit()
-            .iter()
-            .find(|a| a.name == *name)
-            .unwrap_or_else(|| panic!("grandfathered preset '{name}' has no IDL; remove it"));
+        let entries: Vec<&PresetAudit> = audit().iter().filter(|a| a.name == *name).collect();
         assert!(
-            !entry.missing.is_empty(),
+            !entries.is_empty(),
+            "grandfathered preset '{name}' has no IDL; remove it"
+        );
+        assert!(
+            entries.iter().any(|a| !a.missing.is_empty()),
             "'{name}' now surfaces the discriminator everywhere; remove it from GRANDFATHERED"
         );
     }
@@ -270,7 +286,7 @@ fn grandfathered_presets_still_fail() {
 
 #[test]
 fn every_preset_is_gated_or_listed() {
-    let idl_presets: BTreeSet<&str> = crate::PRESET_IDLS.iter().map(|(n, _)| *n).collect();
+    let idl_presets: BTreeSet<&str> = crate::PRESET_IDLS.iter().map(|(n, ..)| *n).collect();
     let unlisted: Vec<&str> = preset_visualizers_by_name()
         .iter()
         .map(|(n, _)| *n)
