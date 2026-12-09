@@ -143,9 +143,14 @@ anchor idl fetch {PROGRAM_ID} --provider.cluster mainnet
 ### Option B: Docker container
 ```bash
 docker images -q anchor-cli | grep -q . || \
-  docker build -t anchor-cli -f images/anchor-cli/Containerfile .
-docker run --rm anchor-cli idl fetch {PROGRAM_ID} --provider.cluster mainnet
+  docker build --platform linux/amd64 -t anchor-cli -f images/anchor-cli/Containerfile images/anchor-cli
+docker run --rm --platform linux/amd64 anchor-cli idl fetch {PROGRAM_ID} --provider.cluster mainnet
 ```
+
+The image ships the pinned Anchor release binary (see `.github/anchor.env`);
+no source build and no Solana CLI are involved. Upstream ships only an x86_64
+Linux binary, so the image is `linux/amd64`; on arm64 hosts (Apple silicon)
+the `--platform` flags run it under emulation.
 
 ### Option C: User-provided
 If both fail, ask the user for the IDL (file path, URL, or pasted JSON).

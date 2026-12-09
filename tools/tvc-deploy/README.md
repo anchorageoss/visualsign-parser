@@ -3,6 +3,10 @@
 Standalone deploy + Turnkey org-management helper for `parser_app`. See `src/main.rs`
 for the full subcommand list (`--help` prints it too).
 
+Requires the `tvc` CLI at the version CI pins (0.20.0). CI uses Turnkey's static
+release binary, checked against a pinned SHA-256 (see `.github/workflows/tvc-deploy.yml`);
+`cargo install tvc --locked --version =0.20.0` also works but needs `libpcsclite-dev` on Linux.
+
 ## Auditing an org: members and pending operations
 
 To see who is in an org and what is waiting for approval, run these from this directory.
@@ -337,7 +341,8 @@ Turnkey org, and to verify someone else's image by rebuilding it, see
 - The operator approving the deployment must be in the app's manifest set, and
   you must hold its key. `--operator-seed` (or `TVC_CI_OPERATOR_SEED`), or else
   the logged-in org operator key, signs the approval. Approval fails with "not
-  part of manifest set" otherwise.
+  part of manifest set" otherwise. With a seed, tvc finds the operator by its
+  public key, so `--operator-id` is only passed to tvc when there's no seed.
 - The pending-activity check and `--force` behave as for `deploy`.
 
 ## Pruning deployments
