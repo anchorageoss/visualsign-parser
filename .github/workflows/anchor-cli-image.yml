@@ -1,0 +1,43 @@
+name: Anchor CLI Image
+
+# Builds the anchor-cli image and smoke-tests the pinned binary on every PR
+# that can change what the image installs: Dependabot base-digest bumps, the
+# weekly anchor-bump PRs and hand edits. main.yml's `bump-anchor.sh --check`
+# only compares the pins; this proves they build and run.
+#
+# anchor-bump opens its PR with GITHUB_TOKEN, which does not trigger this
+# workflow; run it on that branch by hand (workflow_dispatch).
+
+on:
+  pull_request:
+    paths:
+      - "images/anchor-cli/**"
+      - ".github/anchor.env"
+      - "scripts/bump-anchor.sh"
+      - ".github/workflows/anchor-cli-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pins agree
+        run: scripts/bump-anchor.sh --check
+      - name: Build the image
+        run: docker build --platform linux/amd64 -f images/anchor-cli/Containerfile -t anchor-cli images/anchor-cli
+      - name: "Smoke: anchor --version matches the pin"
+        run: |
+          set -euo pipefail
+          want="anchor-cli $(grep -E '^ANCHOR_VERSION=' .github/anchor.env | cut -d= -f2-)"
+          got="$(docker run --rm --platform linux/amd64 anchor-cli --version)"
+          echo "$got"
+          if [[ "$got" != "$want" ]]; then
+            echo "error: expected '$want', got '$got'" >&2
+            exit 1
+          fi

@@ -7,6 +7,8 @@ pub use cli_plugin::{SolanaArgs, SolanaPlugin};
 mod core;
 mod idl;
 mod integrations;
+#[cfg(feature = "intents")]
+pub mod intents;
 /// Chain-specific structured decode emitted as
 /// `ParsedTransactionPayload.intermediate_output`. Published so downstream
 /// consumers can `borsh::from_slice` into the same schema the parser produces.
@@ -19,6 +21,9 @@ pub use utils::*;
 
 // Auto-discovered preset IDLs. See `build.rs::collect_preset_idls`.
 include!(concat!(env!("OUT_DIR"), "/preset_idls.rs"));
+
+// Provenance records next to those IDLs. See `build.rs::collect_preset_idl_provenance`.
+include!(concat!(env!("OUT_DIR"), "/preset_idl_provenance.rs"));
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
