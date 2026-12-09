@@ -1,0 +1,9 @@
+{
+  "program_id": "govYkyQ3ePtGULAtY6V75qjWE8UH4vCUVQ1W4HdCAZU",
+  "idl_sha256": "78d8d6b596ed02915b06255bb061945033abdaeadda503ffcf265117ec186ea8",
+  "source": "repo",
+  "recorded_at": "2026-12-09T20:49:50Z",
+  "repo": "https://github.com/solana-foundation/solana-governance",
+  "commit": "3ef1d71947b1242462817967a65a24407e797d6f",
+  "path": "svmgov/cli/idls/svmgov_program.json"
+}
