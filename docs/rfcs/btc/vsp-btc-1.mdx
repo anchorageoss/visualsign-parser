@@ -361,13 +361,21 @@ changes meaning. A divergence that needs its own transaction parser is a new
 | Assurance | `bitcoinlike:bitcoin` | `bitcoinlike:pearl` |
 |---|---|---|
 | Fee verified from previous transactions | yes | yes |
-| Taproot fee bound by the BIP-341 signature | when every input is P2TR | the normal case: standard inputs are P2TR |
+| Taproot fee bound by the BIP-341 signature | when every input is P2TR and none signs with `ANYONECANPAY` | the normal case: standard inputs are P2TR (same `ANYONECANPAY` caveat) |
 | Legacy and segwit v0 scripts | rendered | refused (not standard) |
 | Base58 addresses | rendered | refused (none exist) |
 | P2MR (witness v2) and `OP_CHECKXMSSSIG` | not applicable | refused until modeled |
 | Ownership re-derivation | BIP-44/49/84/86; coin type 0 on mainnet, 1 on testnet4, signet and regtest | BIP-86 only; coin type 808276 on mainnet, 1 on testnet2 and regnet |
 | Multisig | `wsh(sortedmulti)`, `tr` `multi_a` | `tr` `multi_a` only |
 | Signature binds the network | no | no |
+
+Which input amounts a signature commits to, and so whether the fee is bound
+without previous transactions: a legacy signature commits to none; segwit v0
+(BIP-143) commits to its own input's amount only; Taproot (BIP-341) commits to
+every input's amount, except with `ANYONECANPAY`, where it commits to its own
+only. Bitcoin Cash's `SIGHASH_FORKID` uses the BIP-143 digest and also commits
+to its own input's amount only. A commitment to one's own input amount is never
+evidence of the transaction-wide fee.
 
 Pearl parameters come from its public node source (`pearl-research-labs/pearl`
 at `d7c517d`: `chaincfg/params.go`, `blockchain/validate.go`,
@@ -421,9 +429,19 @@ mechanism the Ethereum ABI, Solana IDL and NEAR token-metadata paths already use
 
 - `chain_tag`: `bitcoin-wallet-metadata`, so a signature for another chain's
   metadata never verifies here.
-- `scope`: the length-prefixed network enum value, `wallet_id` and unsigned
-  txid. Binding the txid stops replay onto a different transaction. Binding the
-  network stops a Bitcoin signature being presented for Pearl.
+- `scope`: the network enum value, `wallet_id` and unsigned txid. Binding the
+  txid stops replay onto a different transaction. Binding the network stops a
+  Bitcoin signature being presented for Pearl. Each of the three fields is
+  prefixed with its length as a little-endian `u64`, as NEAR's
+  `near_token_metadata_scope` does:
+  - the network: the `BitcoinLikeNetwork` value as a 4-byte little-endian
+    `i32`;
+  - `wallet_id`: its UTF-8 bytes;
+  - the unsigned txid: the 32 bytes in internal (consensus) byte order, as
+    serialized in an outpoint (`Txid::to_byte_array()`), not the reversed
+    display order and not hex.
+
+  A prehash test vector, shared with the producer helpers, pins these bytes.
 - `body`: the Borsh encoding of `BitcoinLikeMetadata` with `signature` cleared.
 
 **Policy.** The converter takes a deploy-time `MetadataTrustPolicy`, as NEAR's
@@ -562,7 +580,10 @@ silently.
 - each label targets an outpoint this transaction spends or an output it has,
   once;
 - label text is 1–64 printable ASCII characters (relaxed only by
-  [#622](https://github.com/anchorageoss/visualsign-parser/issues/622)).
+  [#622](https://github.com/anchorageoss/visualsign-parser/issues/622));
+- `wallet_id` and each account `name` are 1–64 printable ASCII characters, the
+  same rule, since both are shown on screen. A value with a newline or other
+  control character is rejected, not escaped, so it can't add a display line.
 
 **2. Merge previous transactions.** Each prevout the PSBT lacks becomes its
 `non_witness_utxo`, and the existing analysis runs unchanged. A prevout that
@@ -649,7 +670,12 @@ Anchorage wallet renders
 | Label | `Label: Deposit #1234 (from wallet metadata)`, after the address |
 
 - **Fingerprints on screen** on every own row, so a human can notice an
-  unexpected account.
+  unexpected account. A fingerprint doesn't detect a substituted account: an
+  account-level xpub doesn't commit to its master fingerprint, so a compromised
+  metadata signer can pair an attacker's xpub with the expected fingerprint,
+  name and origin path. Catching that needs an account identity trusted
+  independently of the signer, such as a wallet-enclave anchor or a pinned
+  account set ([Trust anchors](#trust-anchors)).
 - **Labels after the address, never in the subtitle.** A label beside an
   external address ("Invoice (Acme Corp)") is the address-poisoning pattern.
 - **"Verified" on inputs** means the prevout script re-derives. The amount is
@@ -697,7 +723,7 @@ change addresses or a consensus rule requiring an independent approver.
 | Threat | Signature | Parser check | Display |
 |---|---|---|---|
 | Client edits or injects metadata | stops it | re-derive; re-hash prevouts | every row names the signer |
-| Signer key compromised | no | stops fake change against honest accounts, not a substituted account | fingerprints on screen; per-wallet keys limit reach once `wallet_id` is bound; independent approver |
+| Signer key compromised | no | stops fake change against honest accounts, not a substituted account | per-wallet keys limit reach once `wallet_id` is bound; independent approver (fingerprints on screen don't catch a substituted account) |
 | Key for wallet A vouches for a spend from wallet B | `wallet_id` in scope | metadata `wallet_id` must equal the routed `ParseRequest.wallet_id` | wallet name on screen |
 | Backend compromised, wallet-enclave anchor | n/a | the enclave answers only from registered accounts | registration approvals; snapshot height and export time on screen |
 | Fake change (our fingerprint, foreign script) | n/a | `ClaimedOwnUnverified`, counted as sending | `diagnostic` |
