@@ -11,9 +11,13 @@
 //! accounts correctly by position without depending on that function's
 //! unordered-HashMap/error-on-shortfall behavior.
 //!
-//! Presets must use [`name_idl_accounts`] rather than hand-rolled positional
-//! pairing; a crate-level parity test pins this module's naming against
-//! `create_accounts_map` for every preset IDL.
+//! New preset code should use [`name_idl_accounts`] rather than hand-rolled
+//! positional pairing; a parity test pins this module's naming against
+//! `create_accounts_map` for every preset IDL. Some older presets (listed in
+//! this module's tests as `POSITIONAL_PAIRING_PRESETS`) still pair top-level
+//! IDL entries by position. Their bundled IDLs have no groups, so they name
+//! correctly today, and a guard test fails if an IDL update adds a group to
+//! one of them before that preset is moved to [`name_idl_accounts`].
 
 use std::collections::BTreeMap;
 
@@ -245,6 +249,64 @@ mod tests {
     fn remaining_account_label_is_one_based() {
         assert_eq!(remaining_account_label(0), "Remaining Account 1");
         assert_eq!(remaining_account_label(2), "Remaining Account 3");
+    }
+
+    /// Presets that still pair accounts with the instruction's top-level IDL
+    /// entries by position instead of calling [`name_idl_accounts`].
+    ///
+    /// That pairing is only correct while the preset's bundled IDL has no
+    /// account groups; a test enforces this. Remove a preset from the list when
+    /// it moves to [`name_idl_accounts`].
+    const POSITIONAL_PAIRING_PRESETS: &[&str] = &[
+        "dflow_aggregator",
+        "drift",
+        "exponent_finance",
+        "jupiter_borrow",
+        "jupiter_perps",
+        "kamino_farms",
+        "marginfi",
+        "metadao_conditional_vault",
+        "meteora_damm_v2",
+        "meteora_dlmm",
+        "neutral_trade",
+        "onre_app",
+    ];
+
+    /// Presets that pair top-level IDL entries by position are only correct
+    /// while their IDLs have no account groups. An IDL refresh that adds a
+    /// group must move the preset to `name_idl_accounts` first, or this test
+    /// fails.
+    #[test]
+    fn positional_pairing_presets_have_no_account_groups() {
+        for preset in POSITIONAL_PAIRING_PRESETS {
+            let idls: Vec<_> = crate::PRESET_IDLS
+                .iter()
+                .filter(|(name, _, _)| name == preset)
+                .collect();
+            assert!(
+                !idls.is_empty(),
+                "POSITIONAL_PAIRING_PRESETS lists {preset}, which has no preset IDL"
+            );
+            for (_, idl_file, idl_json) in idls {
+                let idl = decode_idl_data(idl_json)
+                    .unwrap_or_else(|e| panic!("preset {preset}: IDL should decode: {e}"));
+                for ix in &idl.instructions {
+                    let grouped: Vec<&str> = ix
+                        .accounts
+                        .iter()
+                        .filter(|account| !account.accounts.is_empty())
+                        .map(|account| account.name.as_str())
+                        .collect();
+                    assert!(
+                        grouped.is_empty(),
+                        "preset {preset} ({idl_file}), instruction {}: account groups \
+                         {grouped:?} would shift positional names; switch the preset \
+                         to name_idl_accounts and drop it from POSITIONAL_PAIRING_PRESETS",
+                        ix.name
+                    );
+                }
+            }
+        }
     }
 
     /// Parity with upstream: for every instruction of every preset IDL, the
