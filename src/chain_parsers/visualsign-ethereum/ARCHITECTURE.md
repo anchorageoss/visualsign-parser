@@ -170,9 +170,9 @@ This module **decodes transaction calldata** to show user intent. It does **not 
 
 #### What We Can Decode (Calldata Analysis):
 ✅ Function calls and parameters (e.g., `execute(commands, inputs, deadline)`)
-✅ **Outgoing amounts** - Exact amounts user is sending (e.g., "240 SETH", "60 SETH")
+✅ **Outgoing amounts** - Exact amounts user is sending (e.g., "240 USDC" for a token in the registry, the raw amount and address otherwise)
 ✅ **Minimum expected outputs** - Slippage protection (e.g., ">=0.0035 WETH")
-✅ Token symbols from registry (e.g., "SETH", "WETH" instead of addresses)
+✅ Token symbols from registry (e.g., "USDC", "WETH" instead of addresses)
 ✅ Pool fee tiers (e.g., "0.3% fee" indicates which V3 pool tier)
 ✅ Recipients and addresses for transfers and payments
 ✅ Deadline timestamps
@@ -180,8 +180,8 @@ This module **decodes transaction calldata** to show user intent. It does **not 
 
 **Example output:**
 ```
-Command 1: Swap 240 SETH for >=0.00357 WETH via V3 (0.3% fee)
-Command 2: Swap 60 SETH for >=0.000895 WETH via V3 (1% fee)
+Command 1: Swap 240 USDC for >=0.00357 WETH via V3 (0.3% fee)
+Command 2: Swap 60 USDC for >=0.000895 WETH via V3 (1% fee)
 Command 3: Pay 0.25% of WETH to 0x000000fee13a103a10d593b9ae06b3e05f2e7e1c
 Command 4: Unwrap >=0.00446920 WETH to ETH
 ```
@@ -200,7 +200,7 @@ Command 4: Unwrap >=0.00446920 WETH to ETH
 
 ❌ **Balance changes in external contracts** - State deltas in pools, routers, etc.
   - We show: User intent (swap X for Y, pay fee, unwrap)
-  - Simulation shows: "Pool 0xd6e420f6: WETH -0.0036, SETH +240"
+  - Simulation shows: "Pool 0xd6e420f6: WETH -0.0036, USDC +240"
   - Requires: State tracking during execution for all touched contracts
 
 ❌ **Multi-hop routing** - Intermediate tokens in complex swap paths

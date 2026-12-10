@@ -471,19 +471,6 @@ impl UniswapConfig {
                 decimals: 18,
             },
         );
-
-        // SETH: a mainnet token whose on-chain name() is "Sepolia ETH" and
-        // decimals() is 18; it is not a canonical wrapped ETH.
-        let _ = registry.register_token(
-            networks::ethereum::MAINNET,
-            TokenMetadata {
-                symbol: "SETH".to_string(),
-                name: "Sepolia ETH".to_string(),
-                erc_standard: ErcStandard::Erc20,
-                contract_address: "0xe71bdfe1df69284f00ee185cf0d95d0c7680c0d4".to_string(),
-                decimals: 18,
-            },
-        );
     }
 }
 

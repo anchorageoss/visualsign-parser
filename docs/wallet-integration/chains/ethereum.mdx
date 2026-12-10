@@ -37,7 +37,7 @@ The response's `parsed_payload` is a JSON string conforming to the schema docume
 
 ## Built-in token metadata coverage
 
-Built-in token metadata (WETH on all five chains, plus USDC, USDT, DAI, and SETH on Ethereum mainnet) is preloaded for these five chains:
+Built-in token metadata (WETH on all five chains, plus USDC, USDT, and DAI on Ethereum mainnet) is preloaded for these five chains:
 
 | `network_id` | Chain ID |
 |---|---|
@@ -60,7 +60,7 @@ For any chain, you can omit `network_id` and let the transaction's chain ID driv
 | Contract type | Built-in support | Notes |
 |---|---|---|
 | Native ETH transfers | Yes | No metadata needed. |
-| ERC-20 `transfer`, `approve`, `transferFrom` | Yes | Calldata is decoded into structured fields. When the called token is in the built-in registry (USDC, USDT, DAI, SETH and WETH on Ethereum mainnet; WETH on Optimism, Polygon, Base and Arbitrum), the amount is scaled by the token's decimals and carries its symbol, e.g. `0.790956 USDC`. For any other token the amount is the raw on-chain integer without a symbol. |
+| ERC-20 `transfer`, `approve`, `transferFrom` | Yes | Calldata is decoded into structured fields. When the called token is in the built-in registry (USDC, USDT, DAI and WETH on Ethereum mainnet; WETH on Optimism, Polygon, Base and Arbitrum), the amount is scaled by the token's decimals and carries its symbol, e.g. `0.790956 USDC`. For any other token the amount is the raw on-chain integer without a symbol. |
 | EIP-7002 withdrawal requests and EIP-7251 consolidation requests | Yes | Calls to the beacon request predeploys (`0x00000961Ef480Eb55e80D19ad83579A64c007002` and `0x0000BBdDc7CE488642fb579F8B00f3a590007251`) are matched on the destination address on any chain, with no metadata needed. A withdrawal shows the validator pubkey and either `Full exit` (amount 0) or a partial withdrawal in ETH and gwei. A consolidation shows the source and target pubkeys, or `Switch to Compounding Credentials` when they are the same. The tx value is labeled `Request Fee`. Calldata of any other length falls back to `Input Data`. |
 | ERC-721 transfers and approvals | Not yet | The ERC-721 visualizer is a stub; calls fall through to raw-hex rendering. Token ID and collection name are not shown until support lands. |
 | Uniswap Universal Router (`execute`) | Yes | V2 and V3 exact-in and exact-out swaps, `WRAP_ETH` / `UNWRAP_WETH`, `PAY_PORTION`, `PERMIT2_PERMIT`, and `PERMIT2_TRANSFER_FROM`. Each command renders as a nested `PreviewLayout`. V4 swap and initialize-pool commands are recognized but not yet fully decoded; they still render as nested `PreviewLayout` entries with the command name and hex-encoded input. |
@@ -176,7 +176,7 @@ Take a Uniswap Universal Router swap as a concrete example: an `execute` call wi
             { "Type": "preview_layout", "Label": "V3 Swap Exact In",
               "PreviewLayout": {
                 "Title": { "Text": "V3 Swap Exact In" },
-                "Subtitle": { "Text": "Swap 240.000000000000000000 SETH for >=0.003573913782539750 WETH via V3 (0.3% fee)" },
+                "Subtitle": { "Text": "Swap 240000000000000000000 0xe71bdfe1df69284f00ee185cf0d95d0c7680c0d4 for >=0.003573913782539750 WETH via V3 (0.3% fee)" },
                 "Expanded": { "Fields": [ /* Input Token, Input Amount, Output Token, Minimum Output, Fee Tier */ ] }
               } },
             /* second V3 swap, Pay Portion, Unwrap WETH commands, Deadline */
