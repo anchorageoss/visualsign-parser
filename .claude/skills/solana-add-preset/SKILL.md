@@ -82,7 +82,7 @@ Directory: `src/chain_parsers/visualsign-solana/src/presets/<snake_name>/`. `bui
 
 Repository steps that are easy to miss:
 
-- Register each IDL in `src/idl/builtin_programs.rs` (`preset_idl_configs` `ENTRIES`). The profile reads its IDL from there, and `preset_idls_are_registered` fails until every `.json` under `presets/` has an entry. A missing entry shows as `registered_source: Preset` with `parsed_instruction_data: None` in the intermediate output.
+- Register each IDL in `src/idl/builtin_programs.rs` (`PRESET_IDL_JSONS`). The profile reads its IDL from there, and `preset_idls_are_registered` fails until every `.json` under `presets/` has an entry. A missing entry shows as `registered_source: Preset` with `parsed_instruction_data: None` in the intermediate output.
 - Add every new mint to the token table in `src/utils/mod.rs`, with the verification date and source in the comment. Symbols come only from this table; an unknown mint renders raw units with a truncated address.
 - Keep all wording ASCII and free of internal vocabulary. Use the field builders only. No `unwrap`, `expect` or `panic` outside tests.
 

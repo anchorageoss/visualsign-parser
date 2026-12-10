@@ -6,7 +6,7 @@ use crate::core::{
     VisualizerContext, find_idl_instruction, format_arg_value, is_unresolved_placeholder,
     name_idl_accounts,
 };
-use crate::idl::builtin_programs::preset_idl_records;
+use crate::idl::builtin_programs::preset_idl_record;
 use crate::presets::associated_token_account::interface::get_associated_token_address_with_program_id;
 use crate::utils::{TokenInfo, format_token_amount, lookup_token, truncate_address};
 use solana_parser::Idl;
@@ -270,10 +270,7 @@ pub(crate) struct ParsedInstruction {
 impl ReceiptTokenProgram {
     /// The IDL registered for `program_id` in `idl::builtin_programs`.
     pub(crate) fn idl(&self) -> Option<&'static Idl> {
-        preset_idl_records()
-            .get(self.program_id)?
-            .custom_idl
-            .as_ref()
+        preset_idl_record(self.program_id)?.custom_idl.as_ref()
     }
 
     pub(crate) fn parse(

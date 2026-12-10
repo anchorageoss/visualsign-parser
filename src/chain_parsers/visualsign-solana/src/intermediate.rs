@@ -36,8 +36,8 @@ use solana_message::{AccountKeys, VersionedMessage};
 use solana_parser::solana::idl_parser::construct_idl_records_map;
 #[cfg(feature = "simulation")]
 use solana_parser::solana::idl_parser::{
-    compute_idl_hash, create_accounts_map, find_instruction_by_discriminator, parse_data_into_args,
-    resolve_idl_for_record,
+    create_accounts_map, find_instruction_by_discriminator_ref, parse_data_into_args,
+    resolve_idl_ref,
 };
 use solana_parser::solana::structs::{
     self as parser, IdlParseError, IdlSource, SolanaMetadata, SolanaParsedInstructionData,
@@ -919,7 +919,7 @@ fn lookup_idl_record<'a>(
     if let Some(record) = caller_records.get(program_id) {
         return Some(record);
     }
-    if let Some(record) = crate::idl::builtin_programs::preset_idl_records().get(program_id) {
+    if let Some(record) = crate::idl::builtin_programs::preset_idl_record(program_id) {
         return Some(record);
     }
     builtin_idl_records().get(program_id)
@@ -952,28 +952,61 @@ fn caller_idl_records(
     )
 }
 
-/// The full `IdlRecord` map for one request: builtins and presets from their
+/// The `IdlRecord` map for one request: builtins and presets from their
 /// process-wide caches, caller-supplied IDLs layered on top.
 ///
 /// `solana_parser::parse_transaction_with_idl_records` takes the map by value,
-/// so the static path has to materialize one. The saving over passing configs
-/// is the parse-and-re-serialize of every preset IDL, which
-/// `construct_idl_records_map` would otherwise redo on every request.
+/// so the static path has to materialize one. It only ever looks a record up
+/// by an instruction's program id, so when the message decodes only the
+/// records for the programs its instructions invoke are cloned. Cloning every
+/// cached record (each with its parsed `Idl` and IDL JSON) and dropping them
+/// again was most of the per-request cost of the intermediate output. If the
+/// message doesn't decode here, every record is passed, as before.
+///
+/// The filter is complete because a program id is always a static account key:
+/// Solana's v0 sanitize rejects a `program_id_index` loaded from a lookup table
+/// (`solana-message`, `VersionedMessage::sanitize`), and `solana_parser`
+/// re-checks the same bound before any IDL lookup. `versioned_message` does not
+/// call `sanitize`, so on this path it is `solana_parser`'s check that holds.
+/// `build_idl_record_map_*` tests pin both branches.
 ///
 /// Precedence matches [`lookup_idl_record`]: caller, then preset, then builtin.
 #[allow(clippy::disallowed_types)]
 fn build_idl_record_map(
     caller_records: &BTreeMap<String, solana_parser::solana::structs::IdlRecord>,
+    message: Option<&VersionedMessage>,
 ) -> std::collections::HashMap<String, solana_parser::solana::structs::IdlRecord> {
-    let mut records: std::collections::HashMap<_, _> = builtin_idl_records()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for (program_id, record) in crate::idl::builtin_programs::preset_idl_records() {
-        records.insert(program_id.clone(), record.clone());
+    let wanted: Option<std::collections::BTreeSet<String>> = message.map(|message| {
+        let keys = message.static_account_keys();
+        message
+            .instructions()
+            .iter()
+            .filter_map(|ix| keys.get(usize::from(ix.program_id_index)))
+            .map(ToString::to_string)
+            .collect()
+    });
+    let is_wanted =
+        |program_id: &String| wanted.as_ref().is_none_or(|keys| keys.contains(program_id));
+
+    let mut records = std::collections::HashMap::new();
+    for (program_id, record) in builtin_idl_records() {
+        if is_wanted(program_id) {
+            records.insert(program_id.clone(), record.clone());
+        }
+    }
+    let preset_ids: Vec<&str> = match wanted.as_ref() {
+        Some(keys) => keys.iter().map(String::as_str).collect(),
+        None => crate::idl::builtin_programs::preset_idl_program_ids().collect(),
+    };
+    for program_id in preset_ids {
+        if let Some(record) = crate::idl::builtin_programs::preset_idl_record(program_id) {
+            records.insert(program_id.to_string(), record.clone());
+        }
     }
     for (program_id, record) in caller_records {
-        records.insert(program_id.clone(), record.clone());
+        if is_wanted(program_id) {
+            records.insert(program_id.clone(), record.clone());
+        }
     }
     records
 }
@@ -1038,9 +1071,13 @@ struct IdlEvents {
 fn parse_anchor_event_cpi(
     event_data: &[u8],
     idl: &Idl,
-    idl_json: &str,
+    idl_json: Option<&str>,
+    idl_hash: &str,
     idl_source: &IdlSource,
 ) -> Result<SolanaParsedInstructionDataIo, SolanaIdlParseError> {
+    let idl_json = idl_json.ok_or_else(|| {
+        SolanaIdlParseError::IdlResolutionError("IDL JSON is not available".to_string())
+    })?;
     let events: IdlEvents = serde_json::from_str(idl_json).map_err(|e| {
         SolanaIdlParseError::IdlResolutionError(format!("IDL events are malformed: {e}"))
     })?;
@@ -1090,8 +1127,24 @@ fn parse_anchor_event_cpi(
         named_accounts: BTreeMap::new(),
         program_call_args_json: canonical_args_json(&args),
         idl_source: idl_source_string(idl_source),
-        idl_hash: compute_idl_hash(idl_json),
+        idl_hash: idl_hash.to_string(),
     })
+}
+
+/// The raw JSON of the IDL a record resolved to, for the `events` that
+/// `solana_parser::Idl` drops. Preset records don't keep their JSON on the
+/// heap, so theirs comes from the binary; built-in IDLs are embedded too.
+fn resolved_idl_json<'a>(
+    idl_record: &'a solana_parser::solana::structs::IdlRecord,
+    idl_source: &IdlSource,
+) -> Option<&'a str> {
+    match idl_source {
+        IdlSource::BuiltIn(program_type) => Some(program_type.idl_json()),
+        _ => idl_record
+            .custom_idl_json
+            .as_deref()
+            .or_else(|| crate::idl::builtin_programs::preset_idl_json(&idl_record.program_id)),
+    }
 }
 
 /// IDL-decodes one `PartiallyDecoded` instruction's raw data, using the exact same
@@ -1113,7 +1166,7 @@ fn parse_partially_decoded_instruction_idl(
     let Some(idl_record) = lookup_idl_record(program_id, caller_records) else {
         return (None, None);
     };
-    let (idl, idl_json, idl_source) = match resolve_idl_for_record(idl_record, program_id) {
+    let (idl, idl_hash, idl_source) = match resolve_idl_ref(idl_record, program_id) {
         Ok(v) => v,
         Err(e) => {
             return (
@@ -1133,7 +1186,7 @@ fn parse_partially_decoded_instruction_idl(
             )),
         );
     };
-    let instruction = match find_instruction_by_discriminator(&data, idl.instructions.clone()) {
+    let instruction = match find_instruction_by_discriminator_ref(&data, &idl.instructions) {
         Ok(v) => v,
         Err(e) => {
             // Anchor event CPIs match no `instructions` entry; decode against `events`.
@@ -1143,19 +1196,25 @@ fn parse_partially_decoded_instruction_idl(
                     Some(SolanaIdlParseError::DiscriminatorNotFound(e.to_string())),
                 );
             };
-            return match parse_anchor_event_cpi(event_data, &idl, &idl_json, &idl_source) {
+            return match parse_anchor_event_cpi(
+                event_data,
+                idl,
+                resolved_idl_json(idl_record, &idl_source),
+                &idl_hash,
+                &idl_source,
+            ) {
                 Ok(parsed) => (Some(parsed), None),
                 Err(err) => (None, Some(err)),
             };
         }
     };
-    let program_call_args = match parse_data_into_args(&data, &instruction, &idl) {
+    let program_call_args = match parse_data_into_args(&data, instruction, idl) {
         Ok(v) => v,
         Err(e) => {
             return (
                 None,
                 Some(SolanaIdlParseError::DataParseError {
-                    instruction_name: instruction.name,
+                    instruction_name: instruction.name.clone(),
                     error: e.to_string(),
                 }),
             );
@@ -1175,13 +1234,13 @@ fn parse_partially_decoded_instruction_idl(
             })
         })
         .collect();
-    let named_accounts = match create_accounts_map(&account_addresses, &instruction) {
+    let named_accounts = match create_accounts_map(&account_addresses, instruction) {
         Ok(v) => v,
         Err(e) => {
             return (
                 None,
                 Some(SolanaIdlParseError::AccountsMapError {
-                    instruction_name: instruction.name,
+                    instruction_name: instruction.name.clone(),
                     error: e.to_string(),
                 }),
             );
@@ -1201,12 +1260,12 @@ fn parse_partially_decoded_instruction_idl(
 
     (
         Some(SolanaParsedInstructionDataIo {
-            instruction_name: instruction.name,
+            instruction_name: instruction.name.clone(),
             discriminator: hex::encode(discriminator),
             named_accounts: named_accounts.into_iter().collect(),
             program_call_args_json: canonical_args_json(&program_call_args),
             idl_source: idl_source_string(&idl_source),
-            idl_hash: compute_idl_hash(&idl_json),
+            idl_hash: idl_hash.into_owned(),
         }),
         None,
     )
@@ -1304,10 +1363,11 @@ pub(crate) fn parse_solana_metadata(
         ))
     })?;
 
+    let message = versioned_message(raw_message_hex, full_transaction);
     let response = parse_transaction_with_idl_records(
         raw_message_hex.to_string(),
         full_transaction,
-        build_idl_record_map(&caller_records),
+        build_idl_record_map(&caller_records, message.as_ref()),
     )
     .map_err(|e| {
         VisualSignError::ParseError(TransactionParseError::DecodeError(format!(
@@ -2684,13 +2744,114 @@ mod tests {
         );
     }
 
-    /// An IDL compiled in under `preset_idl_configs` decodes here and reports `Preset`,
+    /// The real Orca Whirlpool fixture, with Jupiter v6 (also a preset program)
+    /// added as a plain account that no instruction invokes.
+    fn orca_message_with_account_only_jupiter() -> (String, VersionedMessage) {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/orca_whirlpool/increase_liquidity_by_token_amounts_v2.json"
+        ))
+        .expect("fixture parses");
+        let pubkey = |s: &str| s.parse::<solana_pubkey::Pubkey>().expect("pubkey");
+        let mut accounts: Vec<solana_instruction::AccountMeta> = fixture["accounts"]
+            .as_array()
+            .expect("accounts")
+            .iter()
+            .map(|a| solana_instruction::AccountMeta {
+                pubkey: pubkey(a["pubkey"].as_str().expect("pubkey")),
+                is_signer: a["signer"].as_bool().expect("signer"),
+                is_writable: a["writable"].as_bool().expect("writable"),
+            })
+            .collect();
+        accounts.push(solana_instruction::AccountMeta::new_readonly(
+            pubkey(JUPITER_V6),
+            false,
+        ));
+        let fee_payer = accounts
+            .iter()
+            .find(|a| a.is_signer)
+            .expect("fixture has a signer")
+            .pubkey;
+        let data = bs58::decode(fixture["instruction_data"].as_str().expect("data"))
+            .into_vec()
+            .expect("base58 instruction data");
+        let instruction = solana_instruction::Instruction::new_with_bytes(
+            pubkey(fixture["program_id"].as_str().expect("program id")),
+            &data,
+            accounts,
+        );
+        let message = solana_message::Message::new(&[instruction], Some(&fee_payer));
+        let hex = hex::encode(bincode::serialize(&message).expect("message serializes"));
+        let versioned = versioned_message(&hex, false).expect("message decodes");
+        (hex, versioned)
+    }
+
+    const ORCA_WHIRLPOOL: &str = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+    const JUPITER_V6: &str = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+
+    /// With a decodable message, only the invoked program's record is cloned: a
+    /// preset program that appears only as an account is left out, and the
+    /// invoked preset still decodes through the filtered map.
+    #[test]
+    fn build_idl_record_map_keeps_only_invoked_programs() {
+        let (hex, message) = orca_message_with_account_only_jupiter();
+        assert!(
+            message
+                .static_account_keys()
+                .iter()
+                .any(|k| k.to_string() == JUPITER_V6),
+            "Jupiter must be a static key for this test to mean anything"
+        );
+
+        let map = build_idl_record_map(&BTreeMap::new(), Some(&message));
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec![ORCA_WHIRLPOOL]);
+
+        let metadata =
+            parse_solana_metadata(&hex, false, &IdlRegistry::new()).expect("orca fixture parses");
+        let orca = metadata
+            .instructions
+            .iter()
+            .find(|ix| ix.program_key == ORCA_WHIRLPOOL)
+            .expect("the orca instruction is decoded");
+        assert!(
+            orca.parsed_instruction.is_some(),
+            "the invoked preset must still resolve its IDL: {:?}",
+            orca.idl_parse_error
+        );
+    }
+
+    /// Without a decodable message there is nothing to filter on, so every
+    /// builtin, preset and caller record is passed, including a caller record
+    /// for a program no message mentions.
+    #[test]
+    fn build_idl_record_map_passes_everything_without_a_message() {
+        let caller_program = solana_pubkey::Pubkey::new_unique().to_string();
+        let caller = caller_records_for(
+            &caller_program,
+            r#"{"instructions":[{"name":"ping","discriminator":[9,9,9,9,9,9,9,9],"accounts":[],"args":[]}],"types":[]}"#,
+        );
+        assert!(caller.contains_key(&caller_program));
+
+        let map = build_idl_record_map(&caller, None);
+        let mut expected: std::collections::BTreeSet<String> =
+            builtin_idl_records().keys().cloned().collect();
+        expected.extend(
+            crate::idl::builtin_programs::preset_idl_program_ids()
+                .filter(|id| crate::idl::builtin_programs::preset_idl_record(id).is_some())
+                .map(str::to_string),
+        );
+        expected.extend(caller.keys().cloned());
+        let got: std::collections::BTreeSet<String> = map.keys().cloned().collect();
+        assert_eq!(got, expected);
+        assert!(map.contains_key(&caller_program));
+    }
+
+    /// An IDL compiled in under `PRESET_IDL_JSONS` decodes here and reports `Preset`,
     /// with or without a preset visualizer for the program.
     #[test]
     fn compiled_in_idl_decodes_as_preset() {
         let program_id = "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ";
-        let idl = crate::idl::builtin_programs::preset_idl_records()
-            .get(program_id)
+        let idl = crate::idl::builtin_programs::preset_idl_record(program_id)
             .and_then(|record| record.custom_idl.as_ref())
             .expect("Abra backed-token IDL is compiled in");
         let mint = idl

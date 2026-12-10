@@ -178,7 +178,7 @@ fn builtin_idl_program_name(p: &ProgramType) -> &'static str {
 }
 
 /// Program IDs registered in-crate: by a preset visualizer, or by an IDL compiled in
-/// ahead of its preset (a [`preset_idl_configs`] entry).
+/// ahead of its preset (a [`PRESET_IDL_JSONS`] entry).
 ///
 /// Built once at first use from `available_visualizers()` so new presets
 /// stay covered as they land. Each preset declares the program IDs it
@@ -201,7 +201,7 @@ fn preset_program_ids() -> &'static BTreeSet<&'static str> {
                 }
             }
         }
-        set.extend(preset_idl_configs().keys().map(String::as_str));
+        set.extend(preset_idl_program_ids());
         set
     })
 }
@@ -279,167 +279,162 @@ pub fn is_reserved_canonical_name(name: &str) -> bool {
 
 /// The in-crate Anchor IDL JSON, keyed by program ID, for the decode path: every
 /// IDL-backed preset's IDL, plus any IDL compiled in ahead of its preset.
-fn preset_idl_configs()
--> &'static std::collections::BTreeMap<String, solana_parser::CustomIdlConfig> {
-    use solana_parser::{CustomIdl, CustomIdlConfig};
+const PRESET_IDL_JSONS: &[(&str, &str)] = &[
+    // Abra: compiled in ahead of its preset; see `preset_program_ids`.
+    (
+        "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ",
+        include_str!("../presets/abra/abrafi_backed_token.json"),
+    ),
+    (
+        "9cYNMhVvGC2LhgJYZavKVWYZ8T1oqSHYt5ehTddP51yC",
+        include_str!("../presets/abra/abrafi_staking_liquid.json"),
+    ),
+    (
+        "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
+        include_str!("../presets/dflow_aggregator/dflow_aggregator.json"),
+    ),
+    (
+        "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
+        include_str!("../presets/drift/drift.json"),
+    ),
+    (
+        "ExponentnaRg3CQbW6dqQNZKXp7gtZ9DGMp1cwC4HAS7",
+        include_str!("../presets/exponent_finance/exponent_finance.json"),
+    ),
+    (
+        "jupr81YtYssSyPt8jbnGuiWon5f6x9TcDEFxYe3Bdzi",
+        include_str!("../presets/jupiter_borrow/jupiter_borrow.json"),
+    ),
+    (
+        "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
+        include_str!("../presets/jupiter_earn/jupiter_earn.json"),
+    ),
+    (
+        "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu",
+        include_str!("../presets/jupiter_perps/jupiter_perps.json"),
+    ),
+    (
+        "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+        include_str!("../presets/jupiter_swap/jupiter_agg_v6.json"),
+    ),
+    (
+        "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+        include_str!("../presets/kamino_borrow/kamino_borrow.json"),
+    ),
+    (
+        "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+        include_str!("../presets/kamino_farms/kamino_farms.json"),
+    ),
+    (
+        "LiMoM9rMhrdYrfzUCxQppvxCSG1FcrUK9G8uLq4A1GF",
+        include_str!("../presets/kamino_limit/kamino_limit.json"),
+    ),
+    (
+        "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
+        include_str!("../presets/kamino_vault/kamino_vault.json"),
+    ),
+    (
+        "MFv2hWf31Z9kbCa1snEPdcgp7X3GK4Y9EtyMkRxBUGA",
+        include_str!("../presets/marginfi/marginfi.json"),
+    ),
+    (
+        "VLTX1ishMBbcX3rdBWGssxawAo1Q2X2qxYFYqiGodVg",
+        include_str!("../presets/metadao_conditional_vault/metadao_conditional_vault.json"),
+    ),
+    (
+        "FUTARELBfJfQ8RDGhg1wdhddq1odMAJUePHFuBYfUxKq",
+        include_str!("../presets/metadao_futarchy/metadao_futarchy.json"),
+    ),
+    (
+        "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+        include_str!("../presets/meteora_damm_v2/meteora_damm_v2.json"),
+    ),
+    (
+        "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+        include_str!("../presets/meteora_dlmm/meteora_dlmm.json"),
+    ),
+    (
+        "BUNDDh4P5XviMm1f3gCvnq2qKx6TGosAGnoUK12e7cXU",
+        include_str!("../presets/neutral_trade/neutral_trade.json"),
+    ),
+    (
+        "onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe",
+        include_str!("../presets/onre_app/onre_app.json"),
+    ),
+    (
+        "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+        include_str!("../presets/orca_whirlpool/orca_whirlpool.json"),
+    ),
+    (
+        "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+        include_str!("../presets/squads_multisig/squads_multisig_program.json"),
+    ),
+];
 
-    static PRESET_IDL_CONFIGS: OnceLock<std::collections::BTreeMap<String, CustomIdlConfig>> =
-        OnceLock::new();
-    PRESET_IDL_CONFIGS.get_or_init(|| {
-        const ENTRIES: &[(&str, &str)] = &[
-            // Abra: compiled in ahead of its preset; see `preset_program_ids`.
-            (
-                "H9Cyw2RRHStwtKTAgGPm3nU48xwQ2Scy8u2gjg82dyQQ",
-                include_str!("../presets/abra/abrafi_backed_token.json"),
-            ),
-            (
-                "9cYNMhVvGC2LhgJYZavKVWYZ8T1oqSHYt5ehTddP51yC",
-                include_str!("../presets/abra/abrafi_staking_liquid.json"),
-            ),
-            (
-                "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
-                include_str!("../presets/dflow_aggregator/dflow_aggregator.json"),
-            ),
-            (
-                "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
-                include_str!("../presets/drift/drift.json"),
-            ),
-            (
-                "ExponentnaRg3CQbW6dqQNZKXp7gtZ9DGMp1cwC4HAS7",
-                include_str!("../presets/exponent_finance/exponent_finance.json"),
-            ),
-            (
-                "jupr81YtYssSyPt8jbnGuiWon5f6x9TcDEFxYe3Bdzi",
-                include_str!("../presets/jupiter_borrow/jupiter_borrow.json"),
-            ),
-            (
-                "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
-                include_str!("../presets/jupiter_earn/jupiter_earn.json"),
-            ),
-            (
-                "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu",
-                include_str!("../presets/jupiter_perps/jupiter_perps.json"),
-            ),
-            (
-                "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
-                include_str!("../presets/jupiter_swap/jupiter_agg_v6.json"),
-            ),
-            (
-                "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
-                include_str!("../presets/kamino_borrow/kamino_borrow.json"),
-            ),
-            (
-                "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
-                include_str!("../presets/kamino_farms/kamino_farms.json"),
-            ),
-            (
-                "LiMoM9rMhrdYrfzUCxQppvxCSG1FcrUK9G8uLq4A1GF",
-                include_str!("../presets/kamino_limit/kamino_limit.json"),
-            ),
-            (
-                "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
-                include_str!("../presets/kamino_vault/kamino_vault.json"),
-            ),
-            (
-                "MFv2hWf31Z9kbCa1snEPdcgp7X3GK4Y9EtyMkRxBUGA",
-                include_str!("../presets/marginfi/marginfi.json"),
-            ),
-            (
-                "VLTX1ishMBbcX3rdBWGssxawAo1Q2X2qxYFYqiGodVg",
-                include_str!("../presets/metadao_conditional_vault/metadao_conditional_vault.json"),
-            ),
-            (
-                "FUTARELBfJfQ8RDGhg1wdhddq1odMAJUePHFuBYfUxKq",
-                include_str!("../presets/metadao_futarchy/metadao_futarchy.json"),
-            ),
-            (
-                "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
-                include_str!("../presets/meteora_damm_v2/meteora_damm_v2.json"),
-            ),
-            (
-                "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
-                include_str!("../presets/meteora_dlmm/meteora_dlmm.json"),
-            ),
-            (
-                "BUNDDh4P5XviMm1f3gCvnq2qKx6TGosAGnoUK12e7cXU",
-                include_str!("../presets/neutral_trade/neutral_trade.json"),
-            ),
-            (
-                "onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe",
-                include_str!("../presets/onre_app/onre_app.json"),
-            ),
-            (
-                "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
-                include_str!("../presets/orca_whirlpool/orca_whirlpool.json"),
-            ),
-            (
-                "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
-                include_str!("../presets/squads_multisig/squads_multisig_program.json"),
-            ),
-        ];
-
-        ENTRIES
-            .iter()
-            .map(|(program_id, json)| {
-                (
-                    (*program_id).to_string(),
-                    CustomIdlConfig {
-                        idl: CustomIdl::Json((*json).to_string()),
-                        override_builtin: true,
-                    },
-                )
-            })
-            .collect()
-    })
+/// The compiled-in preset IDL JSON: exactly the set [`preset_idl_record`]
+/// decodes from, in table order.
+pub fn preset_idl_jsons() -> impl Iterator<Item = &'static str> {
+    PRESET_IDL_JSONS.iter().map(|(_, json)| *json)
 }
 
-/// The presets' `IdlRecord`s, parsed and serialized once per process.
+/// The compiled-in IDL JSON for a preset program, if it has one.
+pub(crate) fn preset_idl_json(program_id: &str) -> Option<&'static str> {
+    PRESET_IDL_JSONS
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == program_id)
+        .map(|(_, json)| *json)
+}
+
+/// One preset's `IdlRecord`, parsed and hashed the first time that program is
+/// looked up, then kept for the life of the process.
 ///
-/// [`preset_idl_configs`] holds raw JSON; turning it into records means a
-/// parse plus a re-serialize for the hash JSON on every entry. That cost is
-/// identical on every request -- the presets are compiled in and never vary --
-/// so it is paid once here instead of per request inside
-/// `construct_idl_records_map`.
+/// The presets are compiled in and never vary, so the parse and the hash are
+/// the same on every request. Each record is built only when its program is
+/// first resolved, so a process pays for the presets it actually sees. A
+/// preset that fails to parse resolves to `None`: it degrades to
+/// `Unregistered` at decode time, the same as not shipping the IDL at all.
 ///
-/// Callers layer their own records over this (see
-/// [`crate::intermediate::lookup_idl_record`]) rather than merging into it, so
-/// the map is never cloned.
-pub fn preset_idl_records()
--> &'static std::collections::BTreeMap<String, solana_parser::solana::structs::IdlRecord> {
+/// Callers layer their own records over these (see
+/// [`crate::intermediate::lookup_idl_record`]) rather than merging into them.
+pub fn preset_idl_record(
+    program_id: &str,
+) -> Option<&'static solana_parser::solana::structs::IdlRecord> {
     use solana_parser::solana::structs::IdlRecord;
 
-    static PRESET_IDL_RECORDS: OnceLock<std::collections::BTreeMap<String, IdlRecord>> =
+    type Slot = (&'static str, OnceLock<Option<IdlRecord>>);
+    static PRESET_IDL_RECORDS: OnceLock<std::collections::BTreeMap<&'static str, Slot>> =
         OnceLock::new();
-    PRESET_IDL_RECORDS.get_or_init(|| {
-        preset_idl_configs()
-            .iter()
-            .filter_map(|(program_id, config)| {
-                let solana_parser::CustomIdl::Json(json) = &config.idl else {
-                    return None;
-                };
-                // A preset that fails to parse is dropped rather than fataled:
-                // it degrades to `Unregistered` at decode time, which is the
-                // same outcome as not shipping the IDL at all.
-                let idl = solana_parser::decode_idl_data(json).ok()?;
-                Some((
-                    program_id.clone(),
-                    IdlRecord {
-                        program_id: program_id.clone(),
-                        program_name: format!(
-                            "Preset Program {}",
-                            &program_id[..8.min(program_id.len())]
-                        ),
-                        program_type: None,
-                        custom_idl: Some(idl),
-                        custom_idl_json: Some(json.clone()),
-                        custom_idl_hash: None,
-                        override_builtin: true,
-                        is_preset: true,
-                    },
-                ))
+    let (json, record) = PRESET_IDL_RECORDS
+        .get_or_init(|| {
+            PRESET_IDL_JSONS
+                .iter()
+                .map(|(program_id, json)| (*program_id, (*json, OnceLock::new())))
+                .collect()
+        })
+        .get(program_id)?;
+    record
+        .get_or_init(|| {
+            let idl = solana_parser::decode_idl_data(json).ok()?;
+            Some(IdlRecord {
+                program_id: program_id.to_string(),
+                program_name: format!("Preset Program {}", &program_id[..8.min(program_id.len())]),
+                program_type: None,
+                custom_idl: Some(idl),
+                // Only the hash is kept: the JSON stays in the binary (see
+                // [`preset_idl_json`]) instead of on the heap.
+                custom_idl_json: None,
+                custom_idl_hash: Some(solana_parser::compute_idl_hash(json)),
+                override_builtin: true,
+                is_preset: true,
             })
-            .collect()
-    })
+        })
+        .as_ref()
+}
+
+/// Program IDs that have a compiled-in preset IDL.
+pub fn preset_idl_program_ids() -> impl Iterator<Item = &'static str> {
+    PRESET_IDL_JSONS.iter().map(|(program_id, _)| *program_id)
 }
 
 #[cfg(test)]
@@ -450,16 +445,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// Program id each preset IDL JSON is registered under, keyed by the IDL
-    /// JSON itself, from the `ENTRIES` list in `preset_idl_configs`.
+    /// JSON itself, from [`PRESET_IDL_JSONS`].
     fn idl_json_program_ids() -> BTreeMap<&'static str, &'static str> {
-        preset_idl_configs()
+        PRESET_IDL_JSONS
             .iter()
-            .filter_map(|(program_id, config)| {
-                let solana_parser::CustomIdl::Json(json) = &config.idl else {
-                    return None;
-                };
-                Some((json.as_str(), program_id.as_str()))
-            })
+            .map(|(program_id, json)| (*json, *program_id))
             .collect()
     }
 
@@ -640,24 +630,20 @@ mod tests {
             assert!(
                 by_json.contains_key(idl_json),
                 "preset IDL src/presets/{preset}/... is embedded via PRESET_IDLS but \
-                 not registered under any program id; add it to ENTRIES in \
-                 preset_idl_configs"
+                 not registered under any program id; add it to \
+                 PRESET_IDL_JSONS"
             );
         }
-        // And the other way: every ENTRIES line has an IDL file under presets/,
+        // And the other way: every PRESET_IDL_JSONS entry has an IDL file under presets/,
         // or the intermediate output decodes a program whose preset IDL is gone.
-        // Count the registered entries themselves, not `by_json`: that map is
-        // keyed by IDL JSON, so two ENTRIES lines sharing one JSON under
+        // Count the table entries themselves, not `by_json`: that map is
+        // keyed by IDL JSON, so two entries sharing one JSON under
         // different program ids would collapse into one and hide a line.
-        let registered_json_entries = preset_idl_configs()
-            .values()
-            .filter(|config| matches!(config.idl, solana_parser::CustomIdl::Json(_)))
-            .count();
         assert_eq!(
-            registered_json_entries,
+            PRESET_IDL_JSONS.len(),
             crate::PRESET_IDLS.len(),
-            "ENTRIES in preset_idl_configs and the IDL files under presets/ differ in count \
-             (an ENTRIES line has no IDL file of its own, or two lines share one)"
+            "PRESET_IDL_JSONS and the IDL files under presets/ differ in count \
+             (an entry has no IDL file of its own, or two entries share one)"
         );
     }
 
@@ -681,7 +667,7 @@ mod tests {
             let program_id = by_json.get(idl_json).copied().unwrap_or_else(|| {
                 panic!(
                     "preset IDL {idl_rel} is not registered under any program id; \
-                     register it (ENTRIES in preset_idl_configs, or the preset module) \
+                     register it (PRESET_IDL_JSONS, or the preset module) \
                      so its provenance record can name it"
                 )
             });
@@ -863,9 +849,7 @@ mod tests {
                 crate::intermediate::RegisteredSource::Preset,
                 "{program_id}"
             );
-            let idl = preset_idl_records()
-                .get(program_id)
-                .and_then(|record| record.custom_idl.as_ref());
+            let idl = preset_idl_record(program_id).and_then(|record| record.custom_idl.as_ref());
             assert!(
                 idl.is_some_and(|idl| !idl.instructions.is_empty()),
                 "{program_id} has a decoded IDL with instructions"
