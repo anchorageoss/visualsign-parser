@@ -197,11 +197,17 @@ impl RawFields {
             .find_map(|v| serde_json::from_str(v.get()).ok())
     }
 
-    /// Whether any `type` field says `function`, so a skipped entry alloy might
-    /// have read as a function is never ignored.
+    /// Whether the entry could be a function: no `type` (the old ABI spec
+    /// defaulted it to `function`), a `type` that is not a string, or any
+    /// casing of `function`. Only an entry that clearly names another kind is
+    /// exempt, so a skipped function is never ignored.
     fn is_function(&self) -> bool {
-        self.values("type")
-            .any(|v| serde_json::from_str::<String>(v.get()).is_ok_and(|t| t == "function"))
+        let mut types = self.values("type").peekable();
+        types.peek().is_none()
+            || types.any(|v| {
+                serde_json::from_str::<String>(v.get())
+                    .map_or(true, |t| t.eq_ignore_ascii_case("function"))
+            })
     }
 
     /// The selector of `name` plus `inputs`, when both occur once and parse.
@@ -520,6 +526,37 @@ mod tests {
                 .all(|s| s.contains("0xa9059cbb collides with skipped entry 0")),
             "{skipped:?}"
         );
+    }
+
+    #[test]
+    fn test_lenient_parse_prunes_for_skipped_entries_without_a_function_type() {
+        // The skipped `transfer` is missing `type`, has a null `type`, or spells
+        // it `Function`. Each could still have been a function, so
+        // `many_msg_babbage(bytes1)`, which shares its selector, must not decode
+        // the call.
+        const KEPT: &str = r#"{"type": "function", "name": "many_msg_babbage", "inputs": [
+                {"name": "b", "type": "bytes1"}], "outputs": [], "stateMutability": "nonpayable"},
+            {"type": "function", "name": "approve", "inputs": [], "outputs": [],
+                "stateMutability": "nonpayable"}"#;
+        for type_field in [r#""#, r#""type": null,"#, r#""type": "Function","#] {
+            let abi_json = format!(
+                r#"[{{{type_field} "name": "transfer", "inputs": [
+                    {{"name": "to", "type": "address"}}, {{"name": "amount", "type": "uint256"}}
+                ], "outputs": [], "stateMutability": "bogus"}}, {KEPT}]"#
+            );
+            let (abi, skipped) = parse_abi_lenient(&abi_json).unwrap();
+            let names: Vec<&str> = abi.functions().map(|f| f.name.as_str()).collect();
+            assert_eq!(names, ["approve"], "{type_field}: {skipped:?}");
+            assert!(
+                skipped
+                    .iter()
+                    .any(|s| s.contains("collides with skipped entry 0")),
+                "{type_field}: {skipped:?}"
+            );
+        }
+        // An untyped skipped entry whose selector cannot be computed rejects the ABI.
+        let err = parse_abi_lenient(&format!(r#"[{{"name": "transfer"}}, {KEPT}]"#)).unwrap_err();
+        assert!(err.contains("cannot compute the selector"), "{err}");
     }
 
     #[test]
