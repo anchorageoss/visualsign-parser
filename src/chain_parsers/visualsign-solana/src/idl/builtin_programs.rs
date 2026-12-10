@@ -376,6 +376,10 @@ fn preset_idl_configs()
                 "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
                 include_str!("../presets/squads_multisig/squads_multisig_program.json"),
             ),
+            (
+                "govYkyQ3ePtGULAtY6V75qjWE8UH4vCUVQ1W4HdCAZU",
+                include_str!("../presets/svm_governance/svmgov_program.json"),
+            ),
         ];
 
         ENTRIES

@@ -1,0 +1,82 @@
+{
+  "description": "SVM Governance validator vote split 0.23% for, 99.19% against, 0.58% abstain (mainnet)",
+  "source": "https://solscan.io/tx/42y1jF9x6bKcZzZeNBaNDiJ4x5wB3fGMUGxicWcCQeJwrGCweoxmEuse3HmD4hvDLnZZij8Eb1zZoBBYxxCgGjFE",
+  "signature": "42y1jF9x6bKcZzZeNBaNDiJ4x5wB3fGMUGxicWcCQeJwrGCweoxmEuse3HmD4hvDLnZZij8Eb1zZoBBYxxCgGjFE",
+  "cluster": "mainnet-beta",
+  "full_transaction_note": "1 instruction: [0] SVM Governance cast_vote. Testing instruction [0]. Slot 442124665.",
+  "instruction_index": 0,
+  "instruction_data": "2QJhjDaPmzZjgPtgsKnBbiY7T5MyErJ7HDs3mLEKuNz3",
+  "program_id": "govYkyQ3ePtGULAtY6V75qjWE8UH4vCUVQ1W4HdCAZU",
+  "accounts": [
+    {
+      "pubkey": "GYx8kpp7SsRwtQEEsGQjAxb4hFMMmT91kFJuDeky3YGQ",
+      "signer": true,
+      "writable": true,
+      "description": "signer"
+    },
+    {
+      "pubkey": "7QJD8MzheHWJLHS39NkoAbFCGFKg5d9QbVviRqD4YExP",
+      "signer": false,
+      "writable": true,
+      "description": "proposal"
+    },
+    {
+      "pubkey": "5Ko9nY2x3A9hZugSPFdeoPWcEdWTnmrdvbrjBVkdPELm",
+      "signer": false,
+      "writable": true,
+      "description": "vote"
+    },
+    {
+      "pubkey": "7jPqpHuN5v59dtBom2tjmYEfi6WaM4sFtJeTD6fzhcdS",
+      "signer": false,
+      "writable": false,
+      "description": "spl_vote_account"
+    },
+    {
+      "pubkey": "BqqAaZeTzFKYxvKsL2mnFfQgfrRT2UeswcsETAox5nV9",
+      "signer": false,
+      "writable": true,
+      "description": "vote_override_cache"
+    },
+    {
+      "pubkey": "ncnwF8AgynRcdEnGLcprSQNaKvgSMTgk3yPRc8cf9Zf",
+      "signer": false,
+      "writable": false,
+      "description": "snapshot_program"
+    },
+    {
+      "pubkey": "BgGcreehz7x4RTEn1o9UedQ7GWKpuZp562BHuvQf5CzV",
+      "signer": false,
+      "writable": false,
+      "description": "consensus_result"
+    },
+    {
+      "pubkey": "aYBu6ZrVvDb5NeTq8xsJphmNrk86Voq1Jiv29D6nwot",
+      "signer": false,
+      "writable": false,
+      "description": "meta_merkle_proof"
+    },
+    {
+      "pubkey": "11111111111111111111111111111111",
+      "signer": false,
+      "writable": false,
+      "description": "system_program"
+    }
+  ],
+  "expected_title": "Cast Validator Vote on Solana Governance Proposal",
+  "expected_fields": {
+    "instruction": "cast_vote",
+    "discriminator": "14d40fbd45b44597",
+    "action": "Cast validator vote",
+    "proposal": "7QJD8MzheHWJLHS39NkoAbFCGFKg5d9QbVviRqD4YExP",
+    "choice": "Split",
+    "for": "0.23%",
+    "against": "99.19%",
+    "abstain": "0.58%",
+    "validator_vote_account": "7jPqpHuN5v59dtBom2tjmYEfi6WaM4sFtJeTD6fzhcdS",
+    "for_votes_bp": "23",
+    "against_votes_bp": "9919",
+    "abstain_votes_bp": "58",
+    "raw_data": "14d40fbd45b445971700000000000000bf260000000000003a00000000000000"
+  }
+}
