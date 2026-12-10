@@ -1,10 +1,14 @@
-# cargo-deny: license check only (`make -C src licenses`).
+# cargo-deny license check (`make -C src licenses`). See LICENSING.md.
 #
 # Allowlist of permissive licenses. Anything not listed fails, direct or
 # transitive, so every GPL, LGPL and AGPL version is rejected: they would
 # oblige whoever ships the parser to ship source too. r-efi's
 # `... OR LGPL-2.1-or-later` passes through its MIT branch. Don't add a
 # copyleft license to make a build pass.
+#
+# Pass 1 checks every crate outside the Makefile's QUORUMOS_TIER with this
+# file alone. Pass 2 appends deny-quorumos.toml, which allows the AGPL
+# QuorumOS crates, and checks everything.
 
 [graph]
 all-features = true

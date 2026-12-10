@@ -13,7 +13,7 @@ make -C src lint           # fmt-check, lint-shell, then cargo clippy --all-targ
 make -C src lint-shell     # shellcheck every tracked shell script in the digest-pinned container
 make -C src fmt            # cargo fmt + rustfmt on Solana presets/integrations (plain `cargo fmt` misses them)
 make -C src fmt-check      # Same file set as fmt, check only
-make -C src licenses       # cargo-deny: every dependency, even transitive, on the allowlist in src/deny.toml (no GPL, LGPL or AGPL)
+make -C src licenses       # cargo-deny, two passes: no copyleft outside the QuorumOS tier; only the listed qos crates inside it (LICENSING.md)
 make -C src generated      # Regenerate protobuf types (tonic_build), then fmt
 make -C src grpc-server    # Run the gRPC server locally
 ```
@@ -33,7 +33,7 @@ cargo run --bin parser_cli -- decode --chain ethereum --network ETHEREUM_MAINNET
 cargo run --bin parser_cli --features serve -- serve --chain ethereum --network ETHEREUM_MAINNET --dir ./txs
 ```
 
-CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass, and `make -C src licenses` passes. Don't add any GPL, LGPL or AGPL version to the `deny.toml` allowlist to get a dependency in. Every workspace member (and `tools/tvc-deploy`) declares `license.workspace = true` (Apache-2.0), new ones included; the check fails on a member without a license. The standalone `*/fuzz` workspaces are not checked. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
+CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass, and `make -C src licenses` passes. Don't add any GPL, LGPL or AGPL version to the `deny.toml` allowlist to get a dependency in, and don't add a crate to `QUORUMOS_TIER` or `deny-quorumos.toml` unless it must link QuorumOS ([LICENSING.md](LICENSING.md)). Every workspace member (and `tools/tvc-deploy`) declares `license.workspace = true` (Apache-2.0), new ones included; the check fails on a member without a license. The standalone `*/fuzz` workspaces are not checked. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
 
 **Dependencies are always strictly pinned and validated before they are added or bumped** (full rule: `docs/contributor-guides/best-practices.mdx`, "Pin and validate every dependency").
 - Pin exactly:

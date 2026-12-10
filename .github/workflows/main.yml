@@ -36,7 +36,7 @@ jobs:
       - name: Install cargo-deny
         if: steps.cache-cargo-deny.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --locked --version =0.22.2
-      - name: Check dependency licenses (no GPL/AGPL)
+      - name: Check dependency licenses (no copyleft outside the QuorumOS tier)
         run: make -C src licenses
 
   ubuntu:
