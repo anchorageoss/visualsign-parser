@@ -65,6 +65,8 @@ struct AddressMapping {
 ///
 /// Fails if the input is not a JSON array, if it has entries and none remain
 /// after skipping and selector pruning, or if a skipped function's selector cannot be computed.
+/// An entry with no `type` counts as a function, so a typeless junk entry such
+/// as `{}` has no selector and rejects the whole ABI rather than being skipped.
 pub fn parse_abi_lenient(abi_json: &str) -> Result<(JsonAbi, Vec<String>), String> {
     if let Ok(abi) = serde_json::from_str::<JsonAbi>(abi_json) {
         return Ok((abi, Vec::new()));
