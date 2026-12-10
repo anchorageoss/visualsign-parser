@@ -2307,6 +2307,115 @@ mod tests {
     }
 
     #[test]
+    fn test_known_token_dispatch_formats_every_erc20_call() {
+        let token_addr: Address = "0xc0c0000000000000000000000000000000000001"
+            .parse()
+            .unwrap();
+        let other: Address = "0x000000000000000000000000000000000000beef"
+            .parse()
+            .unwrap();
+        let layered_with = |symbol: &str, decimals: u8| {
+            let mut global = ContractRegistry::new();
+            global
+                .register_token(
+                    1,
+                    TokenMetadata {
+                        symbol: symbol.to_string(),
+                        name: symbol.to_string(),
+                        erc_standard: ErcStandard::Erc20,
+                        contract_address: token_addr.to_string(),
+                        decimals,
+                    },
+                )
+                .unwrap();
+            LayeredRegistry::new(Arc::new(global))
+        };
+        let render = |layered: &LayeredRegistry<ContractRegistry>,
+                      chain: u64,
+                      calldata: Vec<u8>| {
+            let fields = try_known_token_dispatch(
+                layered,
+                Some(ChainId::from(chain)),
+                token_addr,
+                &calldata,
+            )
+            .expect("known token must short-circuit to Some(..)");
+            let Some(SignablePayloadField::PreviewLayout { preview_layout, .. }) = fields.first()
+            else {
+                panic!("expected a PreviewLayout: {fields:?}");
+            };
+            let amount = preview_layout
+                .expanded
+                .as_ref()
+                .unwrap()
+                .fields
+                .iter()
+                .find_map(|f| match &f.signable_payload_field {
+                    SignablePayloadField::AmountV2 { amount_v2, .. } => {
+                        Some(amount_v2.amount.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            (
+                preview_layout.subtitle.as_ref().unwrap().text.clone(),
+                amount,
+            )
+        };
+        let approve = |amount: U256| {
+            IERC20::approveCall::abi_encode(&IERC20::approveCall {
+                spender: other,
+                amount,
+            })
+        };
+        let transfer_from = |amount: U256| {
+            IERC20::transferFromCall::abi_encode(&IERC20::transferFromCall {
+                from: other,
+                to: other,
+                amount,
+            })
+        };
+        let transfer = |amount: U256| {
+            IERC20::transferCall::abi_encode(&IERC20::transferCall { to: other, amount })
+        };
+
+        let usdt = layered_with("USDT", 6);
+        let (subtitle, amount) = render(&usdt, 1, approve(U256::MAX));
+        assert_eq!(
+            subtitle,
+            format!("Approve {other:?} to spend Unlimited USDT")
+        );
+        assert_eq!(
+            amount,
+            "115792089237316195423570985008687907853269984665640564039457584007913129.639935"
+        );
+        let (subtitle, amount) = render(&usdt, 1, approve(U256::from(2_500_000u64)));
+        assert_eq!(subtitle, format!("Approve {other:?} to spend 2.5 USDT"));
+        assert_eq!(amount, "2.5");
+        let (subtitle, amount) = render(&usdt, 1, transfer_from(U256::from(1_000_000u64)));
+        assert_eq!(
+            subtitle,
+            format!("Transfer 1 USDT from {other:?} to {other:?}")
+        );
+        assert_eq!(amount, "1");
+        let (subtitle, amount) = render(&usdt, 1, transfer(U256::ZERO));
+        assert_eq!(subtitle, format!("Transfer 0 USDT to {other:?}"));
+        assert_eq!(amount, "0");
+
+        let weth = layered_with("WETH", 18);
+        let (subtitle, _) = render(&weth, 1, transfer(U256::from(1_500_000_000_000_000_000u64)));
+        assert_eq!(subtitle, format!("Transfer 1.5 WETH to {other:?}"));
+
+        // A token registered on mainnet is not known on another chain, so it
+        // never gets mainnet's symbol or scaling.
+        let calldata = transfer(U256::from(1_500_000u64));
+        assert!(
+            try_known_token_dispatch(&usdt, Some(ChainId::from(137u64)), token_addr, &calldata)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn test_transaction_with_custom_title() {
         let tx = TypedTransaction::Legacy(TxLegacy {
             chain_id: Some(ChainId::from(1u64)),
