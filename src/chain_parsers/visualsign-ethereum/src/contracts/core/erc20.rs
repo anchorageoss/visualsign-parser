@@ -38,6 +38,8 @@ struct DisplayAmount {
 
 /// `unlimited` marks an allowance of `U256::MAX`, which no one reads as a
 /// number: the summary says "Unlimited" and the exact value stays in the field.
+/// Only exactly `U256::MAX` counts; other "infinite" conventions such as
+/// `2^255` or `u128::MAX` show the scaled number, which is exact, just long.
 fn display_amount(raw: U256, token: Option<&TokenMetadata>, unlimited: bool) -> DisplayAmount {
     if let Some(token) = token
         && let Ok(amount) = format_units(raw, token.decimals)
