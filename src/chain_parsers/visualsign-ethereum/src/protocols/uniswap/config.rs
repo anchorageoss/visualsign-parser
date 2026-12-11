@@ -471,18 +471,6 @@ impl UniswapConfig {
                 decimals: 18,
             },
         );
-
-        // SETH (Sonne Ethereum - or other SETH variant)
-        let _ = registry.register_token(
-            networks::ethereum::MAINNET,
-            TokenMetadata {
-                symbol: "SETH".to_string(),
-                name: "SETH".to_string(),
-                erc_standard: ErcStandard::Erc20,
-                contract_address: "0xe71bdfe1df69284f00ee185cf0d95d0c7680c0d4".to_string(),
-                decimals: 18,
-            },
-        );
     }
 }
 

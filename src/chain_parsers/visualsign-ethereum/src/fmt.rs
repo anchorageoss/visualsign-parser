@@ -1,5 +1,5 @@
 use alloy_primitives::utils::{ParseUnits, format_units};
-fn trim_trailing_zeros(s: String) -> String {
+pub(crate) fn trim_trailing_zeros(s: String) -> String {
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     } else {
