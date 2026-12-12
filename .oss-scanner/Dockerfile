@@ -10,7 +10,7 @@
 # audits. The Containerfile's last stage is busybox holding only the binary: no source, no shell tooling, and no
 # package manager for the scanner's added layer (curl, git, python3, bash, Claude Code). The scanner needs a tree
 # it can read and build in, so this file reproduces the build stage and keeps the source alongside it.
-FROM stagex/pallet-rust:1.94.0@sha256:2fbe7b164dd92edb9c1096152f6d27592d8a69b1b8eb2fc907b5fadea7d11668 AS release
+FROM stagex/pallet-rust:1.97.1@sha256:ffaa0e80e1f45d2111dd4edaac64b49307fc946d8a165d5b3249904127cc69ad AS release
 ENV RUSTFLAGS='-C target-feature=+crt-static'
 ENV CARGOFLAGS='--target x86_64-unknown-linux-musl --no-default-features --locked --release'
 ENV RELEASE_DIR=/src/target/x86_64-unknown-linux-musl/release
@@ -32,7 +32,7 @@ EOF2
 # Stage 2: the tree to audit, with debug info and frame pointers. This stage is Debian, not stagex: the scanner
 # adds its own layer on top of the last stage (curl, git, python3, bash, Claude Code) and needs a package manager
 # for it, which the stagex Rust image does not have. Reused from stage 1: the pinned toolchain version (rustup
-# installs the channel in src/rust-toolchain.toml, currently the same 1.94.0) and the release binary below.
+# installs the channel in src/rust-toolchain.toml, currently the same 1.97.1) and the release binary below.
 FROM debian:bookworm@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
 ENV DEBIAN_FRONTEND=noninteractive \
     RUSTUP_HOME=/usr/local/rustup \

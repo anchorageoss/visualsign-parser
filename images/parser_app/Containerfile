@@ -1,4 +1,4 @@
-FROM stagex/pallet-rust:1.94.0@sha256:2fbe7b164dd92edb9c1096152f6d27592d8a69b1b8eb2fc907b5fadea7d11668 AS build
+FROM stagex/pallet-rust:1.97.1@sha256:ffaa0e80e1f45d2111dd4edaac64b49307fc946d8a165d5b3249904127cc69ad AS build
 
 # Rust configuration
 ENV RUSTFLAGS='-C target-feature=+crt-static'
