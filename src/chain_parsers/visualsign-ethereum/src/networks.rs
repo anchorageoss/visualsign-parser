@@ -211,6 +211,8 @@ define_networks! {
         MAINNET = 988 => "Stable", "USDT0",
     },
     hyperevm {
+        // HyperEVM's docs use 999 for mainnet; ethereum-lists lists 999 as Wanchain Testnet.
+        // A Wanchain Testnet transaction would therefore show HyperEVM as its network.
         MAINNET = 999 => "HyperEVM", "HYPE",
         TESTNET = 998 => "HyperEVM Testnet", "HYPE",
     },
