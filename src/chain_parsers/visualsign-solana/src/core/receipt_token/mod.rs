@@ -2,7 +2,7 @@
 //! and later redeems it (Jupiter Lend Earn, Abra); a preset declares one [`ReceiptTokenProgram`].
 
 use crate::core::{
-    InstructionView, NamedAccounts, SolanaIntegrationConfigData, TransactionSummary,
+    InstructionView, NamedIdlAccounts, SolanaIntegrationConfigData, TransactionSummary,
     VisualizerContext, find_idl_instruction, format_arg_value, is_unresolved_placeholder,
     name_idl_accounts,
 };
@@ -299,9 +299,10 @@ impl ReceiptTokenProgram {
                 instruction.name
             )
         })?;
-        let NamedAccounts {
-            accounts: named_accounts,
+        let NamedIdlAccounts {
+            named: named_accounts,
             complete: accounts_complete,
+            ..
         } = name_idl_accounts(instruction, accounts);
         Ok(ParsedInstruction {
             instruction_name: instruction.name.clone(),
