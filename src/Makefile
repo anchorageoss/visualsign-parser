@@ -114,6 +114,30 @@ fmt-check: check-preset-sources
 unused-deps:
 	cargo machete . ../tools/tvc-deploy
 
+.PHONY: licenses
+# Two passes of cargo-deny's license check (needs
+# `cargo install cargo-deny --locked --version =0.22.2`); see LICENSING.md.
+#  1. Every crate except QUORUMOS_TIER, against deny.toml alone: no copyleft
+#     anywhere in their graphs, dev-dependencies included.
+#  2. Everything, plus tools/tvc-deploy (its own workspace), with
+#     deny-quorumos.toml appended: only the listed AGPL QuorumOS crates are
+#     allowed on top of the permissive allowlist.
+# A crate joins QUORUMOS_TIER only if it has to link QuorumOS.
+QUORUMOS_TIER := host_primitives integration library_integration_test \
+	parser_app parser_gateway parser_grpc_server parser_http_server \
+	tvc-attestation
+DENY_QUORUMOS := target/deny-quorumos.toml
+licenses:
+	status=0; \
+	cargo deny --locked --all-features $(foreach c,$(QUORUMOS_TIER),--exclude $(c)) \
+		check licenses || status=1; \
+	mkdir -p target && cat deny.toml deny-quorumos.toml > $(DENY_QUORUMOS); \
+	cargo deny --locked --all-features --config $(DENY_QUORUMOS) \
+		check -A license-exception-not-encountered licenses || status=1; \
+	cargo deny --locked --manifest-path ../tools/tvc-deploy/Cargo.toml --config $(DENY_QUORUMOS) \
+		check -A license-exception-not-encountered licenses || status=1; \
+	exit $$status
+
 # shellcheck, pinned by digest. `lint-shell` always runs this image, locally
 # and in CI, so both apply the same rule set and nothing is installed on the
 # host. A `shellcheck` on PATH is never picked up implicitly: it may be a

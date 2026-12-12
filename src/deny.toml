@@ -1,0 +1,173 @@
+# cargo-deny license check (`make -C src licenses`). See LICENSING.md.
+#
+# Allowlist of permissive licenses. Anything not listed fails, direct or
+# transitive, so every GPL, LGPL and AGPL version is rejected: they would
+# oblige whoever ships the parser to ship source too. r-efi's
+# `... OR LGPL-2.1-or-later` passes through its MIT branch. Don't add a
+# copyleft license to make a build pass.
+#
+# Pass 1 checks every crate outside the Makefile's QUORUMOS_TIER with this
+# file alone. Pass 2 appends deny-quorumos.toml, which allows the AGPL
+# QuorumOS crates, and checks everything.
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.93
+# Dev-dependencies too: cargo-deny skips them by default.
+include-dev = true
+unused-allowed-license = "allow"
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-1-Clause",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MITNFA",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+# No `[licenses.private] ignore`: cargo-deny would skip every crate with
+# `publish = false`, git dependencies included, not just our own. Workspace
+# crates declare `license.workspace = true` instead.
+
+# Git dependencies whose manifests omit `license`. Each takes the LICENSE at
+# the root of its repo (paths are relative to the crate's directory), pinned
+# by hash. If that file changes, the clarification stops applying and
+# cargo-deny detects the license from the file's new text instead, so a
+# relicense to anything off the allowlist still fails. Re-read the LICENSE
+# and update the hash when that happens.
+[[licenses.clarify]]
+crate = "solana_parser"
+expression = "Apache-2.0"
+license-files = [{ path = "LICENSE", hash = 0x5aaaa87d }]
+
+[[licenses.clarify]]
+crate = "solana-parser-fuzz-core"
+expression = "Apache-2.0"
+license-files = [{ path = "../LICENSE", hash = 0x5aaaa87d }]
+
+# webpki's LICENSE is ISC-style with an extra paragraph, so detection scores
+# it below the threshold; its third-party/chromium files are BSD-3-Clause.
+# The hash pins that exact LICENSE file.
+[[licenses.clarify]]
+crate = "webpki@0.22.4"
+expression = "ISC AND BSD-3-Clause"
+license-files = [{ path = "LICENSE", hash = 0x001c7e6c }]
+
+# near/intents at the pinned defuse tag: MIT.
+[[licenses.clarify]]
+crate = "defuse-auth-call"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-bitmap"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-borsh-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-core"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-crypto"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-deadline"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-erc191"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-fees"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-io-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-map-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-near-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-nep245"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-nep413"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-nep461"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-num-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-sep53"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-serde-utils"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-tip191"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-token-id"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-ton-connect"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
+
+[[licenses.clarify]]
+crate = "defuse-webauthn"
+expression = "MIT"
+license-files = [{ path = "../LICENSE", hash = 0x6d934a40 }]
