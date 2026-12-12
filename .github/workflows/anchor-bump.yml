@@ -85,6 +85,16 @@ jobs:
           sed -i "s/^ARG ANCHOR_VERSION=.*/ARG ANCHOR_VERSION=$VERSION/" images/anchor-cli/Containerfile
           sed -i "s/^ARG ANCHOR_SHA256=.*/ARG ANCHOR_SHA256=$SHA256/" images/anchor-cli/Containerfile
           git diff --quiet && { echo "pins already $VERSION"; exit 0; }
+          # The branch is rebuilt from main and force-pushed, which would drop
+          # commits a person pushed to an open bump PR. Leave it alone then.
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
+          if authors=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...bot/anchor-bump" \
+              --jq '.commits[].commit.author.email' 2>/dev/null); then
+            if [[ -n "$authors" ]] && grep -qvxF "$bot_email" <<<"$authors"; then
+              echo "::warning::bot/anchor-bump has commits not made by this workflow; not overwriting it. Merge or close that PR (or delete the branch) to resume weekly bumps."
+              exit 0
+            fi
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c bot/anchor-bump

@@ -41,3 +41,21 @@ jobs:
             echo "error: expected '$want', got '$got'" >&2
             exit 1
           fi
+      - name: "Smoke: the image runs as a non-root user"
+        run: |
+          set -euo pipefail
+          uid="$(docker run --rm --platform linux/amd64 --entrypoint id anchor-cli -u)"
+          echo "uid=$uid"
+          if [[ "$uid" == "0" ]]; then
+            echo "error: the anchor-cli image runs as root" >&2
+            exit 1
+          fi
+      # The path the image exists for: TLS to mainnet RPC (CA certificates,
+      # glibc) as the non-root user. Base-digest bumps change exactly those.
+      - name: "Smoke: fetch the Jupiter IDL from mainnet"
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 anchor-cli idl fetch JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 \
+            --provider.cluster mainnet > jup.json
+          test -s jup.json
+          jq -e 'type == "object" and (.instructions | type == "array")' jup.json > /dev/null
