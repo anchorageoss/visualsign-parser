@@ -4461,7 +4461,6 @@ dependencies = [
  "borsh 1.8.1",
  "prost 0.12.6",
  "prost-types 0.12.6",
- "qos_hex",
  "serde",
  "tonic 0.10.2",
  "tonic-reflection",
