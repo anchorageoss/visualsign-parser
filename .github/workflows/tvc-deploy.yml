@@ -112,7 +112,7 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/tvc-bin" tvc
           echo "$RUNNER_TEMP/tvc-bin" >> "$GITHUB_PATH"
 
-      # Run from the crate dir so rustup picks its rust-toolchain.toml (1.94.0).
+      # Run from the crate dir so rustup picks its rust-toolchain.toml (1.97.1).
       - name: Test deploy helper
         working-directory: tools/tvc-deploy
         run: cargo test
