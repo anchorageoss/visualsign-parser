@@ -126,11 +126,6 @@ pub const BUILTIN_MAINNET_TOKENS: &[(Address, &str, u8)] = &[
         "DAI",
         18,
     ),
-    (
-        address!("0xe71bdfe1df69284f00ee185cf0d95d0c7680c0d4"),
-        "SETH",
-        18,
-    ),
 ];
 
 /// `(symbol, decimals)` of a built-in mainnet token.

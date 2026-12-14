@@ -250,7 +250,11 @@ impl ContractRegistry {
 
     /// Returns the registered metadata for `token`, with the same chain-id-less
     /// fallback as [`Self::get_token_erc_standard`].
-    pub fn get_token_metadata(
+    ///
+    /// With `chain_id` `None` this returns the first match on any chain, so its
+    /// decimals and symbol must not be used to format an amount; callers that
+    /// display amounts guard on the transaction's chain id first.
+    pub(crate) fn get_token_metadata(
         &self,
         chain_id: Option<ChainId>,
         token: Address,

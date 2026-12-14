@@ -28,7 +28,7 @@ const BEACON_CHAIN_IDS: [u64; 4] = [
     ethereum::MAINNET,
     ethereum::SEPOLIA,
     ethereum::HOLESKY,
-    560_048,
+    ethereum::HOODI,
 ];
 
 const PUBKEY_LEN: usize = 48;
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn hoodi_partial_withdrawal() {
         let calldata = hex::decode(format!("{PUBKEY_A}00000000005749ff")).unwrap();
-        let field = visualize(ethereum::MAINNET, WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
+        let field = visualize(ethereum::HOODI, WITHDRAWAL_REQUEST_PREDEPLOY, &calldata).unwrap();
         let (title, subtitle, fields) = labeled(&field);
         assert_eq!(title, "Validator Partial Withdrawal");
         assert_eq!(

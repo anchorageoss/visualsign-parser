@@ -1,3 +1,4 @@
+use crate::fmt::trim_trailing_zeros;
 use crate::token_metadata::TokenMetadata;
 use alloy_primitives::{U256, utils::format_units};
 use alloy_sol_types::{SolCall, sol};
@@ -35,22 +36,41 @@ struct DisplayAmount {
     phrase: String,
 }
 
-fn display_amount(raw: U256, token: Option<&TokenMetadata>) -> DisplayAmount {
+/// `unlimited` marks an allowance of `U256::MAX`, which no one reads as a
+/// number: the summary says "Unlimited" and the exact value stays in the field.
+/// Only exactly `U256::MAX` counts; other "infinite" conventions such as
+/// `2^255` or `u128::MAX` show the scaled number, which is exact, just long.
+fn display_amount(raw: U256, token: Option<&TokenMetadata>, unlimited: bool) -> DisplayAmount {
     if let Some(token) = token
         && let Ok(amount) = format_units(raw, token.decimals)
     {
+        let amount = trim_trailing_zeros(amount);
+        let phrase = if unlimited {
+            format!("Unlimited {}", token.symbol)
+        } else {
+            format!("{amount} {}", token.symbol)
+        };
         return DisplayAmount {
-            fallback: format!("{amount} {}", token.symbol),
-            phrase: format!("{amount} {}", token.symbol),
+            fallback: phrase.clone(),
+            phrase,
             abbreviation: Some(token.symbol.clone()),
             amount,
         };
     }
+    let phrase = if unlimited {
+        "Unlimited tokens".to_string()
+    } else {
+        format!("{raw} tokens")
+    };
     DisplayAmount {
         amount: raw.to_string(),
         abbreviation: None,
-        fallback: raw.to_string(),
-        phrase: format!("{raw} tokens"),
+        fallback: if unlimited {
+            phrase.clone()
+        } else {
+            raw.to_string()
+        },
+        phrase,
     }
 }
 
@@ -73,7 +93,7 @@ impl ERC20Visualizer {
         if selector == IERC20::transferCall::SELECTOR {
             // transfer(address,uint256)
             if let Ok(call) = IERC20::transferCall::abi_decode(input) {
-                let shown = display_amount(call.amount, token);
+                let shown = display_amount(call.amount, token, false);
                 let mut details = Vec::new();
                 // To Address
                 details.push(AnnotatedPayloadField {
@@ -130,7 +150,7 @@ impl ERC20Visualizer {
         } else if selector == IERC20::transferFromCall::SELECTOR {
             // transferFrom(address,address,uint256)
             if let Ok(call) = IERC20::transferFromCall::abi_decode(input) {
-                let shown = display_amount(call.amount, token);
+                let shown = display_amount(call.amount, token, false);
                 let mut details = Vec::new();
 
                 // From Address
@@ -214,7 +234,7 @@ impl ERC20Visualizer {
         } else if selector == IERC20::approveCall::SELECTOR {
             // approve(address,uint256)
             if let Ok(call) = IERC20::approveCall::abi_decode(input) {
-                let shown = display_amount(call.amount, token);
+                let shown = display_amount(call.amount, token, call.amount == U256::MAX);
                 let mut details = Vec::new();
 
                 // Spender Address

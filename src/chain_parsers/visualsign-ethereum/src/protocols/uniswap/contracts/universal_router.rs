@@ -186,18 +186,21 @@ pub enum Command {
 const FLAG_ALLOW_REVERT: u8 = 0x80;
 
 /// Mask used when the router is not known. It keeps bit 6, so a byte of
-/// `0x40` and up is never shown as a different, lower command. A router that
-/// is not known may run a 6-bit mask, so [`is_not_a_command_of`] still shows
-/// `0x40` as unknown there.
+/// `0x40` and up is never shown as a different, lower command. Bytes `0x41` to
+/// `0x7f` are unknown under this mask. [`is_not_a_command_of`] also shows `0x40`
+/// as unknown, since only V2.1.1 and V2.2.0 routers have it, and `0x10` to
+/// `0x14`, since the command set of V1.2 routers differs there.
 const DEFAULT_COMMAND_TYPE_MASK: u8 = COMMAND_TYPE_MASK_7_BIT;
 
 /// True when `cmd` is not what the router of `version` runs for that type.
 ///
-/// - On V1.2 routers the types `0x10` to `0x14` are other commands (SEAPORT_V1_5,
-///   LOOKS_RARE_V2, NFTX, CRYPTOPUNKS) or none, not the V4 and position-manager
-///   commands the [`Command`] enum names.
-/// - `ACROSS_V4_DEPOSIT_V3` exists on V2.1.1 and V2.2.0 routers only. For any other
-///   router, including an unknown one, `0x40` is not named.
+/// With no version known, `0x10` to `0x14` and `0x40` are the only types the
+/// parser would otherwise name. Bytes `0x41` to `0x7f` are already unknown
+/// under the 7-bit default mask.
+/// - The types `0x10` to `0x14` are other commands on V1.2 routers (SEAPORT_V1_5,
+///   LOOKS_RARE_V2, NFTX, CRYPTOPUNKS) or none. They are the V4 and
+///   position-manager commands the [`Command`] enum names on V2.0 and later only.
+/// - `ACROSS_V4_DEPOSIT_V3` exists on V2.1.1 and V2.2.0 routers only.
 ///
 /// Such types are shown as unknown, with their input.
 fn is_not_a_command_of(version: Option<RouterVersion>, cmd: Command) -> bool {
@@ -205,7 +208,12 @@ fn is_not_a_command_of(version: Option<RouterVersion>, cmd: Command) -> bool {
         Command::AcrossV4DepositV3 => {
             !matches!(version, Some(RouterVersion::V2_1_1 | RouterVersion::V2_2_0))
         }
-        _ => version == Some(RouterVersion::V1_2) && (0x10..=0x14).contains(&(cmd as u8)),
+        Command::V4Swap
+        | Command::V3PositionManagerPermit
+        | Command::V3PositionManagerCall
+        | Command::V4InitializePool
+        | Command::V4PositionManagerCall => version.is_none_or(|v| v == RouterVersion::V1_2),
+        _ => false,
     }
 }
 
@@ -285,7 +293,8 @@ impl UniversalRouterVisualizer {
 
     /// Like [`Self::visualize_tx_commands`], but reads command bytes with the
     /// `COMMAND_TYPE_MASK` of the router at `router`. An unregistered or
-    /// absent router gets the 7-bit mask, and `0x40` is shown as unknown.
+    /// absent router gets the 7-bit mask, and `0x10` to `0x14` and `0x40` are
+    /// shown as unknown.
     pub(crate) fn visualize_tx_commands_for_router(
         &self,
         input: &[u8],
@@ -457,9 +466,10 @@ impl UniversalRouterVisualizer {
             // Show that the command may fail without reverting the call.
             let wrapped_field = match wrapped_field {
                 SignablePayloadField::PreviewLayout {
-                    common,
+                    mut common,
                     mut preview_layout,
                 } if entry.allow_revert => {
+                    common.fallback_text.push_str(" (allow revert)");
                     if let Some(title) = preview_layout.title.as_mut() {
                         title.text.push_str(" (allow revert)");
                     }
@@ -2408,7 +2418,7 @@ mod tests {
 
     /// Summary line for `commands` sent to `router` on `chain_id`, `None` meaning no router given.
     fn summary_for_unknown_router(chain_id: u64, router: Option<Address>) -> String {
-        let commands = [0x40, 0xc0, 0x10, 0x21, 0x20];
+        let commands = [0x40, 0xc0, 0x10, 0x90, 0x21, 0x20];
         let inputs = commands.iter().map(|_| vec![0xaa]).collect();
         let input = encode_execute_call(&commands, inputs, 0);
         let field = UniversalRouterVisualizer {}
@@ -2424,9 +2434,12 @@ mod tests {
     fn test_unknown_router_keeps_bit_6_and_does_not_name_0x40() {
         // The 7-bit mask keeps `0x40` and `0xc0` apart from type 0x00. A router that
         // may run a 6-bit mask is not told it has ACROSS_V4_DEPOSIT_V3, so both are
-        // unknown. `0x20` is no command of the enum under either mask.
-        let expected = "Uniswap Universal Router Execute: 5 commands ([Unknown command 0x40, \
-                        Unknown command 0x40 (allow revert), V4Swap, ExecuteSubPlan, \
+        // unknown. A V1.2 router runs another command at `0x10`, so that is unknown
+        // too, with and without the flag (`0x90`). `0x20` is no command of the enum
+        // under either mask.
+        let expected = "Uniswap Universal Router Execute: 6 commands ([Unknown command 0x40, \
+                        Unknown command 0x40 (allow revert), Unknown command 0x10, \
+                        Unknown command 0x10 (allow revert), ExecuteSubPlan, \
                         Unknown command 0x20])";
         let unregistered: Address = "0x1111111111111111111111111111111111111111"
             .parse()
@@ -2438,19 +2451,58 @@ mod tests {
         assert_eq!(summary_for_unknown_router(10, Some(wrong_chain)), expected);
     }
 
-    #[test]
-    fn test_visualize_tx_commands_shows_allow_revert_permit2_permit() {
-        // `0x8a` is `FLAG_ALLOW_REVERT | Permit2Permit`; it executes on chain,
-        // so it must appear in the count, the fallback text and the fields.
+    /// `execute` with `0x8a` (`FLAG_ALLOW_REVERT | Permit2Permit`, a valid input) and V4Swap.
+    fn allow_revert_permit_call() -> Vec<u8> {
         let mut permit_single = vec![0u8; 192];
         permit_single[12..32].copy_from_slice(&[0x72; 20]);
         permit_single[44..64].copy_from_slice(&[0xff; 20]);
         let commands = vec![0x8a, Command::V4Swap as u8];
         let inputs = vec![permit_single, vec![0xaa]];
-        let input = encode_execute_call(&commands, inputs, 0);
+        encode_execute_call(&commands, inputs, 0)
+    }
 
+    #[test]
+    fn test_visualize_tx_commands_no_router_shows_allow_revert_permit2_permit() {
+        // Through the public entry point, with no router: the V4Swap type is
+        // unknown, the flagged permit keeps its name and its marker.
         let result = UniversalRouterVisualizer {}
-            .visualize_tx_commands(&input, 1, None)
+            .visualize_tx_commands(&allow_revert_permit_call(), 1, None)
+            .unwrap();
+        let SignablePayloadField::PreviewLayout {
+            common,
+            preview_layout,
+        } = result
+        else {
+            panic!("Expected PreviewLayout");
+        };
+        assert_eq!(
+            common.fallback_text,
+            "Uniswap Universal Router Execute: 2 commands \
+             ([Permit2Permit (allow revert), Unknown command 0x10])"
+        );
+        let expanded = preview_layout.expanded.expect("expanded section");
+        let SignablePayloadField::PreviewLayout { common, .. } =
+            &expanded.fields[0].signable_payload_field
+        else {
+            panic!("Expected PreviewLayout for command 0");
+        };
+        assert!(
+            common.fallback_text.ends_with(" (allow revert)"),
+            "{}",
+            common.fallback_text
+        );
+    }
+
+    #[test]
+    fn test_registered_router_shows_allow_revert_permit2_permit_fixture() {
+        // `0x8a` is `FLAG_ALLOW_REVERT | Permit2Permit`; it executes on chain,
+        // so it must appear in the count, the fallback text and the fields.
+        let input = allow_revert_permit_call();
+
+        // Read as the service does, with the registered router of the transaction.
+        let router: Address = ROUTER_V2_2_0.parse().unwrap();
+        let result = UniversalRouterVisualizer {}
+            .visualize_tx_commands_for_router(&input, 1, Some(router), None)
             .unwrap();
 
         let SignablePayloadField::PreviewLayout {
@@ -2475,10 +2527,124 @@ mod tests {
             panic!("Expected PreviewLayout for command 0");
         };
         assert_eq!(common.label, "Permit2 Permit");
+        assert!(
+            common.fallback_text.ends_with(" (allow revert)"),
+            "{}",
+            common.fallback_text
+        );
         assert_eq!(
             preview_layout.title.as_ref().unwrap().text,
             "Permit2 Permit (allow revert)"
         );
+    }
+
+    /// Fallback text of each command field of `execute` on mainnet. `router` of `None`
+    /// goes through the public `visualize_tx_commands`.
+    fn command_fallbacks(router: Option<&str>, commands: &[u8]) -> Vec<String> {
+        let inputs = commands.iter().map(|_| vec![0xaa]).collect();
+        let input = encode_execute_call(commands, inputs, 0);
+        let field = match router {
+            Some(r) => UniversalRouterVisualizer {}.visualize_tx_commands_for_router(
+                &input,
+                1,
+                Some(r.parse().unwrap()),
+                None,
+            ),
+            None => UniversalRouterVisualizer {}.visualize_tx_commands(&input, 1, None),
+        }
+        .unwrap();
+        let SignablePayloadField::PreviewLayout { preview_layout, .. } = field else {
+            panic!("Expected PreviewLayout");
+        };
+        preview_layout
+            .expanded
+            .expect("expanded section")
+            .fields
+            .iter()
+            .map(|f| f.signable_payload_field.fallback_text().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn test_known_command_fallback_text_carries_allow_revert_marker() {
+        // Every command type the parser names on the V2.2.0 router keeps its own
+        // fallback text, and the same type with FLAG_ALLOW_REVERT gets the marker
+        // appended. The input `0xaa` is no valid parameter set, so decoders give
+        // their failure text, which carries the marker the same way.
+        let router = Some(ROUTER_V2_2_0);
+        let version = Some(RouterVersion::V2_2_0);
+        let mut named = 0;
+        for byte in 0u8..=0x7f {
+            let Ok(cmd) = Command::try_from(byte) else {
+                continue;
+            };
+            if is_not_a_command_of(version, cmd) {
+                continue;
+            }
+            named += 1;
+            let texts = command_fallbacks(router, &[byte, byte | FLAG_ALLOW_REVERT]);
+            assert!(!texts[0].contains("allow revert"), "{cmd:?}: {}", texts[0]);
+            assert_eq!(texts[1], format!("{} (allow revert)", texts[0]), "{cmd:?}");
+        }
+        // 7 + 7 commands below 0x10, five V4 and position-manager types, sub-plan, Across.
+        assert_eq!(named, 21);
+    }
+
+    #[test]
+    fn test_no_router_fallback_text_carries_allow_revert_marker() {
+        // Through the public `visualize_tx_commands`, with no router.
+        let texts = command_fallbacks(None, &[0x00, 0x80]);
+        assert!(!texts[0].contains("allow revert"), "{}", texts[0]);
+        assert_eq!(texts[1], format!("{} (allow revert)", texts[0]));
+    }
+
+    #[test]
+    fn test_no_router_shows_fixed_list_of_version_dependent_types_as_unknown() {
+        // Fixed list, not taken from the code's own output: with no router, the
+        // five types `0x10` to `0x14` and `0x40`, with and without the flag.
+        for base in [0x10u8, 0x11, 0x12, 0x13, 0x14, 0x40] {
+            for flag in [0, FLAG_ALLOW_REVERT] {
+                let byte = base | flag;
+                let marker = if flag == 0 { "" } else { " (allow revert)" };
+                let expected = format!("[Unknown command 0x{base:02x}{marker}]");
+                let input = encode_execute_call(&[byte], vec![vec![0xaa]], 0);
+                let field = UniversalRouterVisualizer {}
+                    .visualize_tx_commands(&input, 1, None)
+                    .unwrap();
+                let SignablePayloadField::PreviewLayout { common, .. } = field else {
+                    panic!("Expected PreviewLayout");
+                };
+                assert!(
+                    common.fallback_text.contains(&expected),
+                    "byte 0x{byte:02x}: {}",
+                    common.fallback_text
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_no_router_names_no_byte_that_differs_between_registered_versions() {
+        let routers = [ROUTER_V1_2, ROUTER_V2_0, ROUTER_V2_1_1, ROUTER_V2_2_0];
+        for byte in 0u8..=0xff {
+            let on_routers: Vec<String> = routers
+                .iter()
+                .map(|r| summary_for_router(r, &[byte]))
+                .collect();
+            let no_router = UniversalRouterVisualizer {}
+                .visualize_tx_commands(&encode_execute_call(&[byte], vec![vec![0xaa]], 0), 1, None)
+                .unwrap();
+            let SignablePayloadField::PreviewLayout { common, .. } = no_router else {
+                panic!("Expected PreviewLayout");
+            };
+            if on_routers.iter().any(|t| *t != on_routers[0]) {
+                assert!(
+                    common.fallback_text.contains("[Unknown command 0x"),
+                    "byte 0x{byte:02x} named with no router: {}",
+                    common.fallback_text
+                );
+            }
+        }
     }
 
     #[test]

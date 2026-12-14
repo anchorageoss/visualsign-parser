@@ -2,7 +2,7 @@
 //! and fallback views, and the preview layout around a family's own rows.
 
 use crate::core::{
-    InstructionView, NamedAccounts, SolanaIntegrationConfigData, TransactionSummary,
+    InstructionView, NamedIdlAccounts, SolanaIntegrationConfigData, TransactionSummary,
     VisualizerContext, find_idl_instruction, format_arg_value, is_unresolved_placeholder,
     name_idl_accounts,
 };
@@ -115,8 +115,9 @@ pub(crate) fn parse(
             instruction.name
         )
     })?;
-    let NamedAccounts {
-        accounts: named_accounts,
+    let NamedIdlAccounts {
+        named: named_accounts,
+        remaining,
         complete: accounts_complete,
     } = name_idl_accounts(instruction, accounts);
     Ok(ParsedInstruction {
@@ -125,7 +126,7 @@ pub(crate) fn parse(
         args,
         named_accounts,
         accounts_complete,
-        accounts_match_idl: accounts.len() == instruction.accounts.len(),
+        accounts_match_idl: accounts_complete && remaining.is_empty(),
     })
 }
 

@@ -217,6 +217,39 @@ pub fn committed_fee(
     )
 }
 
+/// The fee a SIMD-0385 v1 transaction commits to: the base fee for the [`charged_signatures`]
+/// plus `priority_fee`, the message config's priority fee, a lamport total rather than a price.
+///
+/// # Errors
+///
+/// When the message also carries a compute-budget instruction, which leaves the fee ambiguous.
+pub fn committed_fee_v1(
+    num_required_signatures: u8,
+    instructions: &[CompiledInstruction],
+    static_account_keys: &[Pubkey],
+    priority_fee: Option<u64>,
+) -> Result<CommittedFee, VisualSignError> {
+    let has_compute_budget = instructions.iter().any(|instruction| {
+        static_account_keys
+            .get(usize::from(instruction.program_id_index))
+            .is_some_and(solana_sdk_ids::compute_budget::check_id)
+    });
+    if has_compute_budget {
+        return Err(VisualSignError::ValidationError(
+            "the fee this v1 transaction commits to cannot be determined: it carries a compute \
+             budget instruction as well as a config"
+                .to_string(),
+        ));
+    }
+    let signatures = charged_signatures(num_required_signatures, instructions, static_account_keys);
+    Ok(CommittedFee {
+        base: BASE_FEE_LAMPORTS_PER_SIGNATURE.saturating_mul(signatures),
+        priority: priority_fee
+            .filter(|lamports| *lamports > 0)
+            .map(PriorityFeeEstimate::Exact),
+    })
+}
+
 impl PriorityFeeEstimate {
     pub fn lamports(self) -> u64 {
         match self {

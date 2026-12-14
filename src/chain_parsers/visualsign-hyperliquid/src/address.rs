@@ -77,10 +77,12 @@ impl fmt::Display for HexAddress {
     }
 }
 
+pub(crate) const SERDE_NAME: &str = "HexAddress";
+
 /// Serialises as the signed string, so msgpack re-encoding matches the hashed bytes.
 impl Serialize for HexAddress {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.signed)
+        s.serialize_newtype_struct(SERDE_NAME, self.signed.as_str())
     }
 }
 

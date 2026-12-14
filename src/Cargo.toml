@@ -28,6 +28,7 @@ members = [
   "solana_test_utils",
   "tools/idl-meta",
   "tools/chain-wiring",
+  "tools/release-notes",
   "tools/solana-idl-fetch",
 ]
 

@@ -161,6 +161,61 @@ fn pipeline_named_accounts() {
     );
 }
 
+/// A caller-supplied IDL with a nested account group: the group's members are
+/// named `group.member` and the account after the group keeps its own address
+/// instead of shifting onto a group member.
+#[test]
+fn pipeline_named_accounts_nested_group() {
+    let program_id = Pubkey::new_unique();
+    let user = Pubkey::new_unique();
+    let vault = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let authority = Pubkey::new_unique();
+
+    let idl_json = serde_json::json!({
+        "instructions": [{"name": "deposit",
+            "accounts": [
+                {"name": "user", "isMut": false, "isSigner": true},
+                {"name": "pool", "accounts": [
+                    {"name": "vault", "isMut": true, "isSigner": false},
+                    {"name": "mint", "isMut": false, "isSigner": false}
+                ]},
+                {"name": "authority", "isMut": false, "isSigner": false}
+            ],
+            "args": []
+        }],
+        "types": []
+    })
+    .to_string();
+
+    let idl = decode_idl_data(&idl_json).unwrap();
+    let disc = idl.instructions[0].discriminator.as_ref().unwrap();
+
+    let payload = transaction_to_visual_sign(
+        build_transaction(program_id, vec![user, vault, mint, authority], disc.clone()),
+        options_with_idl(&program_id, &idl_json, "Test Program"),
+    )
+    .unwrap();
+
+    let inst_fields = instruction_fields(&payload);
+    let expanded = inst_fields[0].expanded.as_ref().unwrap();
+
+    assert_eq!(find_text(&expanded.fields, "user"), Some(user.to_string()));
+    assert_eq!(
+        find_text(&expanded.fields, "pool.vault"),
+        Some(vault.to_string())
+    );
+    assert_eq!(
+        find_text(&expanded.fields, "pool.mint"),
+        Some(mint.to_string())
+    );
+    assert_eq!(
+        find_text(&expanded.fields, "authority"),
+        Some(authority.to_string()),
+    );
+    assert_eq!(find_text(&expanded.fields, "pool"), None);
+}
+
 /// One field is emitted per instruction — the field count invariant holds.
 #[test]
 fn pipeline_field_count_equals_instruction_count() {

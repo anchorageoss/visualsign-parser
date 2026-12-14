@@ -5,7 +5,7 @@
 mod config;
 use crate::core::{
     InstructionVisualizer, ProgramRef, SolanaIntegrationConfig, VisualizerContext, VisualizerKind,
-    resolve_account_display, resolve_program_display,
+    name_idl_accounts, resolve_account_display, resolve_program_display,
 };
 use config::UnknownProgramConfig;
 use solana_parser::{SolanaParsedInstructionData, parse_instruction_with_idl};
@@ -334,27 +334,25 @@ fn try_parse_with_idl(
     let parsed: SolanaParsedInstructionData =
         parse_instruction_with_idl(instruction_data, &program_id_str, &idl)?;
 
-    // Manually create the named_accounts map by matching instruction accounts with IDL
-    let mut named_accounts = BTreeMap::new();
-
-    // Find the matching instruction in the IDL to get account names
-    if let Some(idl_instruction) = idl.instructions.iter().find(|inst| {
-        if let Some(ref disc) = inst.discriminator {
-            instruction_data.len() >= 8 && &instruction_data[0..8] == disc.as_slice()
-        } else {
-            false
-        }
-    }) {
-        // Match each account in the instruction with its name from the IDL
-        for index in 0..context.num_accounts() {
-            if let Some(idl_account) = idl_instruction.accounts.get(index) {
-                named_accounts.insert(
-                    idl_account.name.clone(),
-                    resolve_account_display(context, index),
-                );
-            }
-        }
-    }
+    // Name the instruction's accounts against the IDL, flattening account groups
+    // (composite `Accounts` structs) so members and the accounts after a group
+    // land on the right addresses. Caller-supplied IDLs are the ones most likely
+    // to contain groups, so pairing top-level entries by position is not safe.
+    let named_accounts = idl
+        .instructions
+        .iter()
+        .find(|inst| {
+            inst.discriminator
+                .as_ref()
+                .is_some_and(|disc| instruction_data.get(..disc.len()) == Some(disc.as_slice()))
+        })
+        .map(|idl_instruction| {
+            let accounts: Vec<String> = (0..context.num_accounts())
+                .map(|index| resolve_account_display(context, index))
+                .collect();
+            name_idl_accounts(idl_instruction, &accounts).named
+        })
+        .unwrap_or_default();
 
     Ok((parsed, named_accounts))
 }

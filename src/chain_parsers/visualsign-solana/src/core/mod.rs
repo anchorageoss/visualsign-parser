@@ -9,6 +9,7 @@ mod accounts;
 mod arg_rendering;
 pub(crate) mod family;
 pub(crate) mod governance;
+pub(crate) mod idl_accounts;
 mod instructions;
 mod priority_fee;
 pub(crate) mod receipt_token;
@@ -20,6 +21,7 @@ mod visualsign;
 
 pub use accounts::*;
 pub use arg_rendering::format_arg_value;
+pub(crate) use idl_accounts::{NamedIdlAccounts, name_idl_accounts, remaining_account_label};
 pub use instructions::*;
 #[cfg(test)]
 pub(crate) use priority_fee::BASE_FEE_LAMPORTS_PER_SIGNATURE;
@@ -269,29 +271,6 @@ pub(crate) fn find_idl_instruction<'a>(idl: &'a Idl, data: &[u8]) -> Option<&'a 
             .as_ref()
             .is_some_and(|disc| data.get(..disc.len()) == Some(disc.as_slice()))
     })
-}
-
-/// Accounts named positionally after an IDL instruction. `complete` is false when fewer
-/// accounts than the IDL lists were passed (omitted optionals), so names may be misaligned.
-pub(crate) struct NamedAccounts {
-    pub accounts: BTreeMap<String, String>,
-    pub complete: bool,
-}
-
-pub(crate) fn name_idl_accounts(
-    instruction: &IdlInstruction,
-    accounts: &[String],
-) -> NamedAccounts {
-    let named = instruction
-        .accounts
-        .iter()
-        .zip(accounts)
-        .map(|(idl_account, account)| (idl_account.name.clone(), account.clone()))
-        .collect();
-    NamedAccounts {
-        accounts: named,
-        complete: accounts.len() >= instruction.accounts.len(),
-    }
 }
 
 impl InstructionView {
