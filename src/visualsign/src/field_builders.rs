@@ -294,6 +294,11 @@ mod tests {
             ("Decimals", "12.35", "", "Decimals", "12.35", "12.35"),
             ("Count", "42", "", "Count", "42", "42"),
             ("", "0", "units", "", "0 units", "0"),
+            ("NegZero", "-0", "", "NegZero", "-0", "-0"),
+            ("PosZero", "+0", "", "PosZero", "+0", "+0"),
+            ("NegZeroDec", "-0.0", "", "NegZeroDec", "-0.0", "-0.0"),
+            ("Frac", "0.5", "", "Frac", "0.5", "0.5"),
+            ("Ten", "10", "", "Ten", "10", "10"),
         ];
 
         for (label, number, unit, expected_label, expected_fallback, expected_number) in test_cases

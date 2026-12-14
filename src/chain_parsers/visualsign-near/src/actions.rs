@@ -320,7 +320,11 @@ fn decode_known_method_args(
                 )?
                 .signable_payload_field,
             );
-            push_amount_and_notes(&mut fields, &parsed.amount, &parsed.memo, &parsed.msg)?;
+            match push_amount_and_notes(&mut fields, &parsed.amount, &parsed.memo, &parsed.msg) {
+                Ok(()) => {}
+                Err(VisualSignError::InvalidNumberField(_)) => return Ok(None),
+                Err(err) => return Err(err),
+            }
         }
         "ft_withdraw" => {
             let Ok(parsed) = serde_json::from_slice::<FtWithdrawArgs>(args) else {
@@ -341,7 +345,11 @@ fn decode_known_method_args(
                 )?
                 .signable_payload_field,
             );
-            push_amount_and_notes(&mut fields, &parsed.amount, &parsed.memo, &parsed.msg)?;
+            match push_amount_and_notes(&mut fields, &parsed.amount, &parsed.memo, &parsed.msg) {
+                Ok(()) => {}
+                Err(VisualSignError::InvalidNumberField(_)) => return Ok(None),
+                Err(err) => return Err(err),
+            }
         }
         _ => return Ok(None),
     }
@@ -351,8 +359,9 @@ fn decode_known_method_args(
 /// Shared tail of the decoded-args fields: the raw token amount plus any
 /// non-empty memo/msg. Amounts stay in raw token units -- decimals belong to
 /// per-token metadata, which has no trustworthy source here yet. The number
-/// field validates the amount is numeric, so a malformed amount rejects the
-/// payload instead of rendering.
+/// field validates the amount is a canonical number; callers degrade
+/// `InvalidNumberField` to the raw-data fallback so valid on-chain calls with
+/// non-canonical amounts (e.g. NEP-141 `"007"`) still render.
 fn push_amount_and_notes(
     fields: &mut Vec<SignablePayloadField>,
     amount: &str,
@@ -588,6 +597,16 @@ mod tests {
             (
                 "ft_transfer_call",
                 &br#"{"receiver_id":"a.near","amount":"1","extra":true}"#[..],
+            ),
+            // Non-canonical numeric amount (e.g. leading zeros accepted on-chain by NEP-141):
+            // degrade to raw data instead of rejecting the whole transaction.
+            (
+                "ft_transfer",
+                &br#"{"receiver_id":"a.near","amount":"007"}"#[..],
+            ),
+            (
+                "ft_withdraw",
+                &br#"{"token":"usdc.near","receiver_id":"a.near","amount":"007"}"#[..],
             ),
             // Unknown method: args stay opaque but visible.
             ("do_something", &br#"{"receiver_id":"a.near"}"#[..]),
