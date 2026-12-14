@@ -137,7 +137,7 @@ impl MomentumVisualizer {
                         "Remove liquidity from pair {}/{} to {}",
                         coin_1.symbol(),
                         coin_2.symbol(),
-                        &context.sender().to_string(),
+                        context.sender(),
                     ),
                 )?],
             };
@@ -197,7 +197,7 @@ impl MomentumVisualizer {
             let condensed = SignablePayloadFieldListLayout {
                 fields: vec![create_text_field(
                     "Summary",
-                    &format!("Close position for {}", &context.sender().to_string()),
+                    &format!("Close position for {}", context.sender()),
                 )?],
             };
 
@@ -281,7 +281,7 @@ impl MomentumVisualizer {
                     "Add liquidity to pair {}/{} by {}",
                     coin_1.symbol(),
                     coin_2.symbol(),
-                    &context.sender().to_string()
+                    context.sender()
                 ),
             )?],
         };

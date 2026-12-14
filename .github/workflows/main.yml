@@ -8,6 +8,37 @@ on:
     types: [opened, synchronize, reopened, labeled]
 
 jobs:
+  # Separate job so a license failure doesn't hide the build/test results.
+  licenses:
+    if: |
+      github.ref == 'refs/heads/main' ||
+      github.base_ref == 'main' ||
+      contains(github.event.pull_request.labels.*.name, 'ci')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: git checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+      # The Rust cache doesn't cover ~/.cargo/bin, so cache the pinned binary.
+      - name: Cache cargo-deny binary
+        id: cache-cargo-deny
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-cargo-deny-0.22.2
+      - name: Install cargo-deny
+        if: steps.cache-cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --locked --version =0.22.2
+      - name: Check dependency licenses (no copyleft outside the QuorumOS tier)
+        run: make -C src licenses
+
   ubuntu:
     if: |
       github.ref == 'refs/heads/main' ||
@@ -98,7 +129,7 @@ jobs:
       # crate keeps its own Cargo.lock, so without it a stale lock is silently
       # updated in CI instead of failing.
       #
-      # Run from the crate dir: rustup picks its rust-toolchain.toml (1.94.0)
+      # Run from the crate dir: rustup picks its rust-toolchain.toml (1.97.1)
       # from the working directory, not from --manifest-path.
       - name: Lint and test the deploy helper (separate workspace)
         working-directory: tools/tvc-deploy

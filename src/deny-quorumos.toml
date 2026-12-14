@@ -1,0 +1,46 @@
+# Pass 2 of `make -C src licenses`, appended to deny.toml.
+#
+# Turnkey QuorumOS (tkhq/qos) is AGPL-3.0-only. Only the crates in the
+# Makefile's QUORUMOS_TIER may reach it, and only these exact crates and
+# versions; any other copyleft crate still fails. Pass 1 checks every other
+# crate against deny.toml alone, so this file can't let qos into a library.
+# A qos bump changes the versions here, which makes it a reviewed change.
+# See LICENSING.md.
+
+# src/ workspace, pinned git rev in Cargo.toml.
+[[licenses.exceptions]]
+crate = "qos_core@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_crypto@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_hex@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_json@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_nsm@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_p256@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_test_primitives@0.12.1"
+allow = ["AGPL-3.0-only"]
+
+# tools/tvc-deploy (crates.io): mints operator keys with qos_p256.
+[[licenses.exceptions]]
+crate = "qos_hex@0.6.1"
+allow = ["AGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "qos_p256@0.6.1"
+allow = ["AGPL-3.0-only"]

@@ -13,6 +13,7 @@ make -C src lint           # fmt-check, lint-shell, then cargo clippy --all-targ
 make -C src lint-shell     # shellcheck every tracked shell script in the digest-pinned container
 make -C src fmt            # cargo fmt + rustfmt on Solana presets/integrations (plain `cargo fmt` misses them)
 make -C src fmt-check      # Same file set as fmt, check only
+make -C src licenses       # cargo-deny, two passes: no copyleft outside the QuorumOS tier; only the listed qos crates inside it (LICENSING.md)
 make -C src generated      # Regenerate protobuf types (tonic_build), then fmt
 make -C src grpc-server    # Run the gRPC server locally
 ```
@@ -32,7 +33,7 @@ cargo run --bin parser_cli -- decode --chain ethereum --network ETHEREUM_MAINNET
 cargo run --bin parser_cli --features serve -- serve --chain ethereum --network ETHEREUM_MAINNET --dir ./txs
 ```
 
-CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
+CI requires: codegen produces no diff, clippy passes with `-D warnings`, all tests pass, and `make -C src licenses` passes. Don't add any GPL, LGPL or AGPL version to the `deny.toml` allowlist to get a dependency in, and don't add a crate to `QUORUMOS_TIER` or `deny-quorumos.toml` unless it must link QuorumOS ([LICENSING.md](LICENSING.md)). Every workspace member (and `tools/tvc-deploy`) declares `license.workspace = true` (Apache-2.0), new ones included; the check fails on a member without a license. The standalone `*/fuzz` workspaces are not checked. Protoc version and hashes are pinned in `.github/protoc.env` (install locally with `scripts/install-protoc.sh`).
 
 **Dependencies are always strictly pinned and validated before they are added or bumped** (full rule: `docs/contributor-guides/best-practices.mdx`, "Pin and validate every dependency").
 - Pin exactly:
@@ -148,7 +149,7 @@ accept-unsigned (non-attested dev server); exposing the same flags there is a fo
 - **Bounded readers** — File loading capped at 10MB to prevent DoS
 - **Type-erased converters** — `VisualSignConverterAny` trait objects for polymorphic registry without generics overhead
 - **Feature gates for chains** — Ethereum/Solana gated, extensible to new chains
-- **Rust edition 2024** on stable channel 1.94
+- **Rust edition 2024** on stable channel 1.97.1
 - **`payload_type` names the chain and what is signed** — `<Chain>Tx` when the signature covers a transaction (`SolanaTx`, `EthereumTx`, `NearTx`, `TronTx`; Sui predates the convention and emits `Sui`), `<Chain>Message` when it covers an off-chain message (`SolanaMessage`, `NearMessage`; `EthereumMessage` when `personal_sign` lands). Decide by what the signature covers, not by what the payload carries: a Solana message carrying NEAR Intents is still `SolanaMessage`, and a NEP-413 envelope is `NearMessage` even though it renders intents. Keep one `const` per value in the chain crate instead of string literals at each call site. Nothing in this repo branches on the value, and the enclave treats `TurnkeySignablePayload` as opaque JSON (it checks only the attested digest), but wallet clients may display or match it: adding or renaming a value means updating `docs/wallet-integration/` and `docs/chains/`, and saying so in the PR.
 - **Unified hex/`0x` handling** — All hex inputs (raw transactions, signatures, public keys, addresses) decode through `visualsign::encodings`: `decode_hex` (strip + decode), `decode_hex_array::<N>` (strip + decode into a fixed-size `[u8; N]`, for fixed-width public keys and signatures), `strip_hex_prefix`, and `split_hex_prefix`. These accept an optional `0x`/`0X` prefix (case-insensitive). Do not hand-roll prefix stripping or fixed-length checks per chain. Where a prefix is mandatory (e.g. JSON-RPC quantities/data), use `split_hex_prefix` and turn `None` into an error. `decode_hex_array`'s error `Display` is a suffix fragment, so callers wrap it as `format!("Invalid {what} {e}")`. New chains and address parsers reuse these rather than introducing their own prefix rules.
 - **Signed free-form text is escaped, never filtered** — A message, memo, token id or other text the signer approves goes through `visualsign::encodings::escape_display_text` before it reaches a field. It percent-encodes everything outside printable ASCII (plus `%` and `\`) as UTF-8 bytes, so distinct texts always display distinctly and the result passes `validate_charset`; `unescape_display_text` inverts it. Don't drop characters or replace them with a marker: `a\nb`, `ab`, `a?b` and `aéb` would then look the same to the signer. Text that arrives as bytes goes through `escape_display_bytes` (inverse `unescape_display_bytes`) on the bytes themselves; never `String::from_utf8_lossy` it first, since that maps distinct invalid sequences to the same U+FFFD. Existing call sites that predate the rule (NEAR `charset_safe` in `actions.rs` and the intents render, Solana `arg_rendering`) still filter and are tracked in [#639](https://github.com/anchorageoss/visualsign-parser/issues/639), so don't copy them.
