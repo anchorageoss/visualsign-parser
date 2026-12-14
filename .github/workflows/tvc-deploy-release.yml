@@ -1,0 +1,125 @@
+name: TVC Deploy release
+
+# Publishes tools/tvc-deploy at a given commit as a static musl binary, so
+# deployers can run a pinned binary instead of compiling it next to their
+# operator key. The release is tagged tvc-deploy-<12-char commit>, carries a
+# .sha256 and a build provenance attestation, and is never marked latest: the
+# latest release stays the parser's.
+#
+# Check a download with:
+#   gh attestation verify tvc-deploy-x86_64-unknown-linux-musl --repo anchorageoss/visualsign-parser
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full commit sha to build tools/tvc-deploy from"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: tvc-deploy-release-${{ inputs.commit }}
+  cancel-in-progress: false
+
+env:
+  TARGET: x86_64-unknown-linux-musl
+  ASSET: tvc-deploy-x86_64-unknown-linux-musl
+
+jobs:
+  build:
+    if: github.repository_owner == 'anchorageoss' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check the commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-char sha"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Check the commit is on main
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          git fetch -q --no-tags origin main
+          git merge-base --is-ancestor "$COMMIT" origin/main \
+            || { echo "::error::$COMMIT is not on main"; exit 1; }
+
+      - name: Install musl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+
+      # From the crate dir so rustup takes its rust-toolchain.toml. No cache:
+      # the binary runs next to deployers' operator keys.
+      - name: Build
+        working-directory: tools/tvc-deploy
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          bin="target/$TARGET/release/tvc-deploy"
+          file "$bin" | grep -q 'static' || { echo "::error::$bin is not statically linked"; exit 1; }
+          "$bin" --help >/dev/null
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$bin" "$RUNNER_TEMP/out/$ASSET"
+          (cd "$RUNNER_TEMP/out" && sha256sum "$ASSET" >"$ASSET.sha256")
+          cat "$RUNNER_TEMP/out/$ASSET.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tvc-deploy
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tvc-deploy
+          path: out
+
+      - name: Check the sha256
+        working-directory: out
+        run: sha256sum -c "$ASSET.sha256"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/${{ env.ASSET }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          tag="tvc-deploy-${COMMIT:0:12}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$tag already exists. Releases are immutable, delete it first to rebuild."
+            exit 1
+          fi
+          sha="$(cut -d' ' -f1 "out/$ASSET.sha256")"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            --target "$COMMIT" --latest=false \
+            --title "tvc-deploy at ${COMMIT:0:12}" \
+            --notes "tools/tvc-deploy built from $COMMIT for $TARGET.
+
+          sha256: \`$sha\`
+
+          Verify with \`gh attestation verify $ASSET --repo $GITHUB_REPOSITORY\`." \
+            "out/$ASSET" "out/$ASSET.sha256"
