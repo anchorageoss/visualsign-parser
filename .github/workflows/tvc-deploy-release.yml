@@ -25,6 +25,7 @@ concurrency:
 env:
   TARGET: x86_64-unknown-linux-musl
   ASSET: tvc-deploy-x86_64-unknown-linux-musl
+  RUST_IMAGE: rust:1.94.0-bookworm@sha256:365468470075493dc4583f47387001854321c5a8583ea9604b297e67f01c5a4f
 
 jobs:
   build:
@@ -53,22 +54,33 @@ jobs:
           git merge-base --is-ancestor "$COMMIT" origin/main \
             || { echo "::error::$COMMIT is not on main"; exit 1; }
 
-      - name: Install musl
+      # Toolchain, musl and crates are fetched with network. cargo fetch runs no
+      # build scripts. From the crate dir so rustup takes its rust-toolchain.toml.
+      - name: Prepare the build image
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools
+          docker run --name prep -e TARGET -v "$PWD:/src:ro" -w /src/tools/tvc-deploy "$RUST_IMAGE" sh -euc '
+            apt-get update -qq
+            apt-get install -y -qq musl-tools file
+            rustup toolchain install
+            rustup target add "$TARGET"
+            cargo fetch --locked --target "$TARGET"'
+          docker commit prep tvc-deploy-build
+          docker rm prep
 
-      # From the crate dir so rustup takes its rust-toolchain.toml. No cache:
+      # Build scripts and proc macros run here, with no network and a read-only
+      # source, so they can't reach the Actions cache or the runner. No cache:
       # the binary runs next to deployers' operator keys.
       - name: Build
-        working-directory: tools/tvc-deploy
         run: |
-          rustup toolchain install
-          rustup target add "$TARGET"
-          cargo build --release --locked --target "$TARGET"
-          bin="target/$TARGET/release/tvc-deploy"
-          file "$bin" | grep -q 'static' || { echo "::error::$bin is not statically linked"; exit 1; }
-          "$bin" --help >/dev/null
+          mkdir -p "$RUNNER_TEMP/target"
+          docker run --rm --network none -e TARGET -e CARGO_TARGET_DIR=/target \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/target:/target" \
+            -w /src/tools/tvc-deploy tvc-deploy-build sh -euc '
+            cargo build --release --locked --offline --target "$TARGET"
+            bin="/target/$TARGET/release/tvc-deploy"
+            file "$bin" | grep -q static || { echo "::error::$bin is not statically linked"; exit 1; }
+            "$bin" --help >/dev/null'
+          bin="$RUNNER_TEMP/target/$TARGET/release/tvc-deploy"
           mkdir -p "$RUNNER_TEMP/out"
           cp "$bin" "$RUNNER_TEMP/out/$ASSET"
           (cd "$RUNNER_TEMP/out" && sha256sum "$ASSET" >"$ASSET.sha256")
