@@ -1,6 +1,6 @@
 ---
 name: solana-add-preset
-description: Onboard a Solana program onto a shared preset family by writing a profile, mainnet fixtures and tests, or define a new family under core/ when no family fits. A family renders one lifecycle shared by many programs (today, receipt tokens -- vaults, backed tokens, liquid staking with a request/claim exit). Use when you have the program's IDL and sample transactions and its user actions match a catalogued lifecycle; fall back to solana-add-idl for a program that matches none.
+description: Onboard a Solana program onto a shared preset family by writing a profile, mainnet fixtures and tests, or define a new family under core/ when no family fits. A family renders one lifecycle shared by many programs (today, receipt tokens -- vaults, backed tokens, liquid staking with a request/claim exit -- and governance votes). Use when you have the program's IDL and sample transactions and its user actions match a catalogued lifecycle; fall back to solana-add-idl for a program that matches none.
 user-invocable: true
 ---
 
@@ -72,13 +72,34 @@ Apply the decision rule to the program's user actions, not its admin instruction
 
 **Reference presets.** `presets/jupiter_earn`: one program, single-step exit, bounded variants, estimated legs, the `u64::MAX` sentinel. `presets/abra`: two programs in one preset, escrowed exits with seed derivation, no estimated legs, account rows.
 
+#### Governance vote -- `core::governance`
+
+**Lifecycle.** The signer votes on a proposal by splitting voting power across for, against and abstain, and can change that vote while the proposal is open. The power is the signer's own records or one stake account named by an instruction argument. Covers stake-weighted validator governance with a staker override (SVM Governance).
+
+**Invariant verified.** The ballot is whole and the voting power is the signer's. The three basis-point arguments must sum to 10,000; any other total renders flagged. Where a stake account votes, the stake leaf in the instruction must name the signer as the voting wallet (else `THIRD PARTY`) and the stake account the instruction passes (else `UNVERIFIED`); the program proves the leaf on-chain. The instruction must pass exactly as many accounts as the IDL lists, and every `fixed_accounts` entry must hold its one address; another count or another key there means the instruction is not laid out as the bundled IDL says, and it keeps the generic view. The generic view names accounts by the IDL only when the instruction has exactly as many accounts as the IDL lists; otherwise it shows them by position ("Account 1", ...). String arguments in the generic view are escaped with `escape_display_text`, not filtered. Only a whole ballot on resolved accounts with the signer's own stake names the transaction, and only when the signer is the fee payer.
+
+**Rows.** Proposal; Choice (the one choice holding the whole ballot, or "Split"; not "Vote", which IDLs use for the vote record account); For, Against and Abstain as percentages, only when the ballot is not all on one choice; the action's account rows; Stake account and Voting stake when a stake leaf is declared. The transaction summary hoists Proposal, Choice, the percentages and Voting stake, not the account rows or the stake account. When the stake account is not the signer's, the amount row is labeled "Voting stake (third party)" or "Voting stake (unverified)", and a leaf for another stake account adds a "Stake account in proof" row with that account. No row names the proposal's title: a vote carries only the proposal's address.
+
+**Profile** (`GovernanceProgram`, one per program ID): `program_id`; `display_name`; `title_name` (substituted for `{program}` in titles); the IDL account names `signer` and `proposal`; `fixed_accounts` as (IDL account name, address); and `actions`. The renderer reads the IDL registered for `program_id` in `src/idl/builtin_programs.rs`.
+
+**Action** (`Action::new(instruction, label, title, ballot)` plus builders):
+
+- `ballot` is a `Ballot` naming the three `u64` basis-point arguments.
+- `title` never names the choice: the Choice row carries it.
+- `.with_stake(StakeLeaf { .. })` for a vote drawn on one stake account: the struct argument, its wallet, stake-account and amount fields, the IDL account the leaf must match, and the amount's symbol and decimals.
+- `.with_account_rows(&[("Validator vote account", "spl_vote_account")])` for accounts the signer should see as address rows in the instruction (never hoisted).
+
+A program with another ballot shape (one choice from an enum, ranked options) is a new ballot kind in the family, with unit tests there. Proposal creation and support are not rendered yet.
+
+**Reference preset.** `presets/svm_governance`: one program, validator votes and staker overrides, split ballots, the stake leaf.
+
 ## Step 3: Write the preset
 
 Directory: `src/chain_parsers/visualsign-solana/src/presets/<snake_name>/`. `build.rs` registers `<PascalName>Visualizer` and every `.json` file in the directory; do not edit `presets/mod.rs` or any test file.
 
 - **`<program>.json`**, one per program. If the issuer's IDL carries a placeholder `address`, replace it with the deployed program ID and say so in the module doc. Record the IDL source and version there too.
-- **`mod.rs`**: program ID and display-name consts; the profiles as `const`/`static ReceiptTokenProgram`; a `static <NAME>_PROGRAMS: [ReceiptTokenProgram; N]`; `pub struct <PascalName>Visualizer` whose `InstructionVisualizer` impl delegates `visualize_tx_commands`, `transaction_summary` and `visualize_with_summary` to `receipt_token::visualize`, `receipt_token::transaction_summary` and `receipt_token::visualize_with_summary` (one decode serves the field and the summary), with `kind()` returning the `VisualizerKind` closest to the product; inline tests (each IDL loads, every discriminator is 8 bytes, `assert_profile_matches_idl` on every program, garbage and short data return errors).
-- **`config.rs`**: the usual `SolanaIntegrationConfig` whose `data()` returns `receipt_token::config_data(&PROGRAMS)`.
+- **`mod.rs`**: program ID and display-name consts; the profiles as `const`/`static` values of the family's profile type (`ReceiptTokenProgram`, `GovernanceProgram`); a `static <NAME>_PROGRAMS: [<Profile>; N]` when the preset covers several programs; `pub struct <PascalName>Visualizer` whose `InstructionVisualizer` impl delegates `visualize_tx_commands`, `transaction_summary` and `visualize_with_summary` to the family's `visualize`, `transaction_summary` and `visualize_with_summary` (one decode serves the field and the summary), with `kind()` returning the `VisualizerKind` closest to the product; inline tests (each IDL loads, every discriminator is 8 bytes, `assert_profile_matches_idl` on every program, garbage and short data return errors).
+- **`config.rs`**: the usual `SolanaIntegrationConfig` whose `data()` returns the family's `config_data(&PROGRAMS)`.
 
 Repository steps that are easy to miss:
 
@@ -90,9 +111,9 @@ Repository steps that are easy to miss:
 
 **Fixtures**: `tests/fixtures/<snake_name>/<name>.json`, one per in-scope instruction, in the shape of `tests/fixtures/jupiter_earn/deposit_usdc.json` (see `TESTING.md`). Use the instruction data and account list of the on-chain transaction, never data assembled from the IDL. `expected_fields` keys are labels normalized to lower case with underscores and are looked up across the condensed and expanded views, so an argument that shares its name with a row label (`amount`) cannot be asserted that way; use `raw_data` instead.
 
-**Tests** live in `<snake_name>/tests/fixture_test.rs` and `tests/summary_test.rs`, declared from the inline `mod tests` (`mod fixture_test; mod summary_test;`). Use the shared helpers in `crate::test_utils` (`load_fixture`, `instruction_from_fixture`, `assert_fixture`, `visualize`, `visualize_context`, `condensed_field`, `condensed_value`, `find_value`, `title_of`, `legacy_transaction_b64`, `v0_transaction_b64`, `payload_for`, `top_level_value`, `top_level_labels`, `preview_titles`, `assert_no_summary`) and in `core::receipt_token::test_support` (`synthetic_instruction`, `assert_profile_matches_idl`).
+**Tests** live in `<snake_name>/tests/fixture_test.rs` and `tests/summary_test.rs`, declared from the inline `mod tests` (`mod fixture_test; mod summary_test;`). Use the shared helpers in `crate::test_utils` (`load_fixture`, `instruction_from_fixture`, `assert_fixture`, `visualize`, `visualize_context`, `condensed_field`, `condensed_value`, `find_value`, `title_of`, `legacy_transaction_b64`, `v0_transaction_b64`, `payload_for`, `top_level_value`, `top_level_labels`, `preview_titles`, `assert_no_summary`) and in the family's `test_support` (`assert_profile_matches_idl`; for receipt tokens also `synthetic_instruction`).
 
-Required coverage (copy the Abra tests and adapt):
+Required coverage for a receipt-token preset (copy the Abra tests and adapt):
 
 - Every fixture: title and expected fields.
 - One typed condensed view: Program as a named address, Amount as `amount_v2` with the symbol, Asset and Receipt token rows, the recipient row, the account rows.
@@ -105,6 +126,17 @@ Required coverage (copy the Abra tests and adapt):
 - Out-of-scope instructions keep the generic view.
 - Summary: every operation signed by its fee payer proposes its title; the real transaction shape (nonce advance, compute budget, operation) keeps it; a third-party destination, a relayed transaction (fee payer is not the signer) and two actions in one transaction keep the default title.
 - Intermediate output: `registered_source == Preset` and the instruction name decodes, for each program.
+
+Required coverage for a governance preset (copy the `svm_governance` tests and adapt):
+
+- Every fixture: title and expected fields. Include one split ballot and one vote drawn on a stake account.
+- One typed condensed view: Program as a named address, the Proposal row, Choice alone for a ballot on one choice, Choice and the three percentages for a split, the account rows, the stake account verified on the real sample, Voting stake as `amount_v2` with the symbol.
+- A leaf naming another voting wallet badged `THIRD PARTY`; a leaf for another stake account, or a stake account in a lookup table, badged `UNVERIFIED`, with the leaf's account and the qualified Voting stake label; a proposal or account row in a lookup table badged `UNVERIFIED`.
+- A split that does not total 100% renders flagged, with each part still shown.
+- Another key in a fixed account, one account more than the IDL lists (before a fixed account, and after the last account), and fewer accounts than the IDL lists each keep the generic view; the last three show accounts by position.
+- Out-of-scope instructions keep the generic view.
+- Summary: every vote signed by its fee payer proposes its title; the real transaction shape (nonce advance, compute budget, vote) keeps it, with no hoisted account row or stake account; another wallet's stake, a split that is not whole, an account in a lookup table, a relayed transaction and two votes in one transaction keep the default title.
+- Intermediate output: `registered_source == Preset` and the instruction name decodes.
 
 ## Step 5: Verify
 
@@ -140,8 +172,8 @@ Create a family when the second program with a shared lifecycle arrives, or when
 
 1. Put the renderer in `src/core/<family>/mod.rs`. Family-specific test helpers go in a `test_support.rs` beside it, declared as `#[cfg(test)] #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] pub(crate) mod test_support;`; generic helpers go in `crate::test_utils`. Declare the family in `src/core/mod.rs` as `pub(crate) mod <family>;` (never `pub`: `core` is re-exported from the crate root).
 2. Define the profile as a struct of `&'static` fields so a preset can declare it as a `const` or `static`. Give the per-instruction type `const fn` builders with defaults.
-3. Expose `visualize_with_summary(&[Profile], &VisualizerContext)`, which decodes once for the field and the summary, its `visualize` and `transaction_summary` projections, and `config_data(&[Profile])`. Resolve accounts through `InstructionView`, never `resolve_accounts()`.
-4. Make the verification rule explicit and name its outcomes (verified, third party, unverifiable). Propose a summary only for a verified destination, and only when the signer is the fee payer.
+3. Expose `visualize_with_summary(&[Profile], &VisualizerContext)`, which decodes once for the field and the summary, its `visualize` and `transaction_summary` projections, and `config_data(&[Profile])`. Build them on `core::family`: `family::visualize_with_summary` decodes with the registered IDL and owns the generic view, the fallback view, the expanded view and the layout, so the family supplies only the title, the condensed rows and the summary of an instruction it recognizes. Use `family::AccountRow` for account rows and `family::config_data` for the dispatcher. Resolve accounts through `InstructionView`, never `resolve_accounts()`.
+4. Make the verification rule explicit and name its outcomes (verified, third party, unverifiable). Propose a summary only for a verified action, and only when the signer is the fee payer.
 5. Keep every program-specific word (titles, action labels, labels for program accounts) in the profile. Keep every rule (amount formatting, `u64::MAX`, unresolved placeholders, missing accounts) in the renderer, with unit tests there.
-6. Land the family with two presets on it. Port an existing hand-written preset if it fits, and keep its output byte for byte; its tests are the proof.
+6. Land the family with two presets on it when two programs exist. Port an existing hand-written preset if it fits, and keep its output byte for byte; its tests are the proof.
 7. Add a catalog entry to this skill: lifecycle, invariant, flows, profile fields, reference presets.
