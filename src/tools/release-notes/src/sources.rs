@@ -31,10 +31,18 @@ impl Git<'_> {
         )
     }
 
-    /// The newest tag at or before `rev`.
+    /// The newest parser release tag (`v*`) at or before `rev`, skipping others
+    /// such as `tvc-deploy-*`.
     pub fn latest_tag(&self, rev: &str) -> Result<String> {
         Ok(self
-            .run(&["describe", "--tags", "--abbrev=0", rev])?
+            .run(&[
+                "describe",
+                "--tags",
+                "--match",
+                "v[0-9]*",
+                "--abbrev=0",
+                rev,
+            ])?
             .trim()
             .to_string())
     }
@@ -376,6 +384,18 @@ mod tests {
             "[features]\ndefault = [\"near\"]\nnear = []\n",
         );
         repo.write(APP_CONTAINERFILE, "ARG CHAIN_FEATURES=\"near\"\n");
+    }
+
+    #[test]
+    fn latest_tag_skips_non_release_tags() {
+        let repo = Repo::new("tags");
+        repo.commit_and_tag("v1.0.0");
+        repo.commit_and_tag("v1.1.0");
+        repo.commit_and_tag("tvc-deploy-0123456789ab");
+        let git = Git { dir: &repo.0 };
+
+        assert_eq!(git.latest_tag("HEAD").unwrap(), "v1.1.0");
+        assert_eq!(git.latest_tag("v1.1.0^").unwrap(), "v1.0.0");
     }
 
     #[test]
