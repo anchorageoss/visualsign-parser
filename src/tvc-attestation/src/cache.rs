@@ -533,7 +533,7 @@ mod tests {
     };
     use aws_nitro_enclaves_nsm_api::api::Digest;
     use qos_nsm::nitro::{
-        ATTESTABLE_PCR_COUNT, AttestError, ManifestCommitmentKind, expected_manifest_commitment_pcr,
+        ATTESTABLE_PCR_COUNT, AttestError, Live, expected_manifest_commitment_pcr,
     };
     use serde_bytes::ByteBuf;
     use std::collections::BTreeMap;
@@ -647,9 +647,7 @@ mod tests {
         for (i, pcr) in fake_pcrs().into_iter().enumerate() {
             pcrs.insert(i, ByteBuf::from(pcr));
         }
-        let live =
-            expected_manifest_commitment_pcr(ManifestCommitmentKind::Live, &user_data, &public_key)
-                .unwrap();
+        let live = expected_manifest_commitment_pcr::<Live>(&user_data, &public_key).unwrap();
         pcrs.insert(17, ByteBuf::from(live.to_vec()));
         AttestationDoc {
             module_id: "fake".to_string(),
