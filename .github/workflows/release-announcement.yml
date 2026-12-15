@@ -80,7 +80,7 @@ jobs:
           [ -n "$FROM" ] && args+=(--from "$FROM")
           [ "$NEW_CHAINS_ONLY" = true ] && args+=(--new-chains-only)
           cargo run -q -p release-notes -- "${args[@]}"
-          tag="${TO:-$(git describe --tags --abbrev=0 HEAD)}"
+          tag="${TO:-$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD)}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if git -C .. diff --quiet -- docs && [ -z "$(git -C .. ls-files --others --exclude-standard docs)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
