@@ -7,6 +7,8 @@ use solana_pubkey::Pubkey;
 
 mod accounts;
 mod arg_rendering;
+pub(crate) mod family;
+pub(crate) mod governance;
 pub(crate) mod idl_accounts;
 mod instructions;
 mod priority_fee;
@@ -45,6 +47,8 @@ pub enum VisualizerKind {
     StakingPools(&'static str),
     /// Payment and simple transfer-related operations
     Payments(&'static str),
+    /// Proposals and voting
+    Governance(&'static str),
 }
 
 /// Resolution of a compiled instruction's program_id_index.
