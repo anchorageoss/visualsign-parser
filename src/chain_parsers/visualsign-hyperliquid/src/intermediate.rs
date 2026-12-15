@@ -180,9 +180,10 @@ fn user_signed_output(req: &UserSignedRequest) -> Result<HyperliquidIntermediate
         match (*name, value) {
             ("hyperliquidChain", FieldValue::Str(chain)) => network = Some(chain.clone()),
             ("nonce" | "time", FieldValue::U64(v)) => {
-                if nonce.replace(*v).is_some() {
+                if nonce.is_some() {
                     return Err(refuse("with both nonce and time"));
                 }
+                nonce = Some(*v);
             }
             _ => {}
         }
