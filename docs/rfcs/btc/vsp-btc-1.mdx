@@ -239,7 +239,8 @@ message BitcoinLikeAccount {
   string origin_path = 3;                   // e.g. "m/84'/0'/0'"
   string xpub = 4;
   BitcoinLikeScriptType script_type = 5;
-  optional uint32 highest_index = 6;        // highest issued address index
+  optional uint32 highest_index = 6;        // highest issued index, either branch;
+                                            // required under RequireAllowlistedSigner
 }
 
 enum BitcoinLikeScriptType {
@@ -544,6 +545,26 @@ the field may be empty. The wallet is then only the signer's claim, and the row
 says so: `Wallet treasury-1 (claimed by the metadata, not bound to the
 request)`.
 
+**Who sets it in production.** Production parse requests don't arrive as a
+`ParseRequest`. They come through Turnkey's JSON route: `TurnkeyRequest` in
+`src/host_primitives/src/turnkey.rs`, which the HTTP server maps to a
+`ParseRequest` in `src/parser/http-server/src/main.rs`. That type has no
+`wallet_id`, and the party calling it is the same wallet backend the binding is
+meant to be independent of. The binding therefore needs three changes:
+
+1. **`TurnkeyRequest.wallet_id`**, mapped to `ParseRequest.wallet_id` by the
+   HTTP server, and sent by `visualsign-turnkeyclient`.
+2. **Turnkey fills it in.** Turnkey knows which wallet a signing activity
+   targets, because it holds that wallet's keys. It sets the field from that
+   activity when it forwards the parse request to the enclave, and refuses a
+   caller-supplied value that disagrees. This needs agreement with Turnkey
+   before the parser enforces the check.
+3. **Until then, the field is the backend's claim.** If the backend sets
+   `wallet_id` itself, per-wallet keys still limit a compromised metadata key
+   to its own wallet. They don't stop a compromised backend, which can name
+   whichever wallet's key it holds. The `Ownership Source` row then says
+   `wallet named by the requester`, not that the wallet is bound.
+
 **Named entries.** `SignerAllowlist` gains an optional display name per key,
 from deploy-time configuration only, never from the request. The change is
 additive: a map instead of a set, `insert` and `contains` unchanged, and
@@ -572,6 +593,8 @@ silently.
   rejected, never read as mainnet;
 - each account's `script_type` is set, and its xpub depth and child number
   agree with its `origin_path`;
+- under `RequireAllowlistedSigner`, each account has `highest_index`
+  ([unusual branch or index](#verification), step 3);
 - each account's coin type matches the network: 0 for Bitcoin mainnet, 1 for
   testnet4, signet and regtest, 808276 for Pearl mainnet, 1 for Pearl testnet2
   and regnet;
@@ -613,13 +636,22 @@ flowchart TD
 - **Unusual branch or index** (outputs only): any of
   - a branch other than 0 or 1;
   - an index above 1,000,000, always (Trezor's bound);
-  - an index above `highest_index`, when the account supplies it;
-  - without `highest_index`, an index more than 200 past the highest index
-    among this transaction's own verified inputs on the same account and
-    branch, when there are any (Coldcard's bound).
+  - an index above `highest_index`;
+  - without `highest_index` (only possible under `AcceptUnsigned`), an index
+    more than 200 past the highest index among this transaction's verified
+    inputs on the same account, on either branch, or more than 200 when the
+    account has no verified inputs here (Coldcard's gap, applied across
+    branches).
 
-  The default bounds hold without `highest_index`, so ransom change (our key,
-  an index nobody will scan) is caught either way.
+  `highest_index` is required on every account under
+  `RequireAllowlistedSigner`; an account without it rejects the request. The
+  1,000,000 cap alone doesn't stop ransom change (our key, an index nobody will
+  scan): change at `m/84'/0'/0'/1/500000`, with inputs only on branch 0, is
+  under the cap, and no gap-limit wallet would ever find it. The producer knows
+  the wallet's highest issued index (`listdescriptors` reports each range's next
+  index), so it signs that bound into the metadata. The fallback for unsigned
+  metadata bounds against the account's inputs on either branch, because change
+  usually goes to branch 1 while the coins being spent come from branch 0.
 
 An output on an unusual path re-derives from our account but isn't treated as
 change. Like Trezor's rule, it is `OwnUnusualPath`: counted as sending, left out
@@ -722,12 +754,12 @@ change addresses or a consensus rule requiring an independent approver.
 
 | Threat | Signature | Parser check | Display |
 |---|---|---|---|
-| Client edits or injects metadata | stops it | re-derive; re-hash prevouts | every row names the signer |
+| Client edits or injects metadata | stops it | re-derive; re-hash prevouts | the Summary's `Ownership Source` row names the signer; per-row texts name the account and fingerprint and inherit that attribution |
 | Signer key compromised | no | stops fake change against honest accounts, not a substituted account | per-wallet keys limit reach once `wallet_id` is bound; independent approver (fingerprints on screen don't catch a substituted account) |
-| Key for wallet A vouches for a spend from wallet B | `wallet_id` in scope | metadata `wallet_id` must equal the routed `ParseRequest.wallet_id` | wallet name on screen |
+| Key for wallet A vouches for a spend from wallet B | `wallet_id` in scope | metadata `wallet_id` must equal the routed `ParseRequest.wallet_id`, which Turnkey sets from the signing activity ([Who sets it in production](#binding-the-wallet-id)); until then it is the requester's claim and doesn't stop a compromised backend | wallet name on screen, marked as the requester's claim until Turnkey sets it |
 | Backend compromised, wallet-enclave anchor | n/a | the enclave answers only from registered accounts | registration approvals; snapshot height and export time on screen |
 | Fake change (our fingerprint, foreign script) | n/a | `ClaimedOwnUnverified`, counted as sending | `diagnostic` |
-| Ransom change (our key, odd path) | n/a | branch ≤ 1; index ≤ 1,000,000, and ≤ `highest_index` (or, without it, ≤ 200 past the inputs); otherwise `OwnUnusualPath`, counted as sending | `diagnostic` |
+| Ransom change (our key, odd path) | `highest_index` in the signed account, required in production | branch ≤ 1; index ≤ 1,000,000 and ≤ `highest_index` (unsigned metadata only: ≤ 200 past the account's inputs on either branch, or ≤ 200 with none); otherwise `OwnUnusualPath`, counted as sending | `diagnostic` |
 | Input amount lie (CVE-2020-14199) | no | prevout must hash to txid and agree with `witness_utxo` | amount shown as claimed otherwise |
 | Metadata replayed onto another transaction | txid in scope | every target must exist in the transaction | `metadata_digest` in the signed response |
 | Fork PSBT rendered as Bitcoin, or the reverse | network in scope | `UNSPECIFIED` rejected; family script policy refuses what the fork doesn't allow | `Address Encoding` row on every payload, `Network` with metadata |
