@@ -57,13 +57,15 @@ jobs:
           git merge-base --is-ancestor "$COMMIT" origin/main \
             || { echo "::error::$COMMIT is not on main"; exit 1; }
 
-      # Toolchain, musl and crates are fetched with network. cargo fetch runs no
+      # Toolchain, musl (from a pinned Debian snapshot, exact versions) and crates
+      # are fetched with network. cargo fetch runs no
       # build scripts. From the crate dir so rustup takes its rust-toolchain.toml.
       - name: Prepare the build image
         run: |
           docker run --name prep -e TARGET -v "$PWD:/src:ro" -w /src/tools/tvc-deploy "$RUST_IMAGE" sh -euc '
-            apt-get update -qq
-            apt-get install -y -qq musl-tools file
+            sed -i "s|^URIs: http://deb.debian.org/debian-security|URIs: http://snapshot.debian.org/archive/debian-security/20260316T000000Z|; s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/20260316T000000Z|" /etc/apt/sources.list.d/debian.sources
+            apt-get -o Acquire::Check-Valid-Until=false update -qq
+            apt-get install -y -qq musl-tools=1.2.3-1 musl=1.2.3-1 musl-dev=1.2.3-1 file=1:5.44-3
             rustup toolchain install
             rustup target add "$TARGET"
             cargo fetch --locked --target "$TARGET"'
