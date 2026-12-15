@@ -85,7 +85,12 @@ jobs:
             bin="/target/$TARGET/release/tvc-deploy"
             file "$bin" | grep -q static || { echo "::error::$bin is not statically linked"; exit 1; }
             "$bin" --help >/dev/null'
-          bin="$RUNNER_TEMP/target/$TARGET/release/tvc-deploy"
+          # The container wrote /target, so resolve the path now it has exited and
+          # copy only a regular file that stays inside it (no symlink escapes).
+          root=$(realpath "$RUNNER_TEMP/target")
+          bin=$(realpath -e "$root/$TARGET/release/tvc-deploy")
+          case "$bin" in "$root"/*) ;; *) echo "::error::$bin is outside the target dir"; exit 1;; esac
+          [ -f "$bin" ] || { echo "::error::$bin is not a regular file"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
           cp "$bin" "$RUNNER_TEMP/out/$ASSET"
           (cd "$RUNNER_TEMP/out" && sha256sum "$ASSET" >"$ASSET.sha256")
