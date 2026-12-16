@@ -36,8 +36,10 @@ jobs:
         env:
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
-          # First line only, leading/trailing whitespace trimmed.
-          FIRST_LINE="$(printf '%s\n' "$COMMENT_BODY" | head -n1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          # First non-blank line only, CRs dropped and leading/trailing
+          # whitespace trimmed. The web editor can start a comment with a blank
+          # line, which made `head -n1` see nothing and skip the command.
+          FIRST_LINE="$(printf '%s\n' "$COMMENT_BODY" | tr -d '\r' | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}')"
           if [[ "$FIRST_LINE" =~ ^/approve-cla([[:space:]]+(.*))?$ ]]; then
             ORG="${BASH_REMATCH[2]}"
             # Drop surrounding quotes if the maintainer quoted a multi-word org.
