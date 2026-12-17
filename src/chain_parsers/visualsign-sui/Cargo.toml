@@ -18,7 +18,7 @@ serde_json = { workspace = true }
 
 # Pure-Rust Sui BCS types (no fastcrypto, blst, ring, secp256k1 or zstd).
 # `hash` adds Blake2b-256 for Move package digests.
-sui-sdk-types = { version = "0.4.0", default-features = false, features = ["serde", "hash"] }
+sui-sdk-types = { version = "0.5.0", default-features = false, features = ["serde", "hash"] }
 
 # Pure-Rust point/scalar parsing preserves legacy envelope rejection checks;
 # transaction signatures are never verified by the parser.
