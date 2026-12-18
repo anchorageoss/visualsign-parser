@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 // Regex literal — infallible at runtime; panicking at init is acceptable.
 #[allow(clippy::expect_used)]
 static SIGNED_PROPER_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([-+]?[0-9]+(\.[0-9]+)?|[-+]?0)$")
+    Regex::new(r"^[-+]?(0|[1-9][0-9]*)(\.[0-9]+)?$")
         .expect("Failed to compile regex for signed proper number")
 });
 
@@ -294,6 +294,11 @@ mod tests {
             ("Decimals", "12.35", "", "Decimals", "12.35", "12.35"),
             ("Count", "42", "", "Count", "42", "42"),
             ("", "0", "units", "", "0 units", "0"),
+            ("NegZero", "-0", "", "NegZero", "-0", "-0"),
+            ("PosZero", "+0", "", "PosZero", "+0", "+0"),
+            ("NegZeroDec", "-0.0", "", "NegZeroDec", "-0.0", "-0.0"),
+            ("Frac", "0.5", "", "Frac", "0.5", "0.5"),
+            ("Ten", "10", "", "Ten", "10", "10"),
         ];
 
         for (label, number, unit, expected_label, expected_fallback, expected_number) in test_cases
@@ -315,8 +320,9 @@ mod tests {
 
     #[test]
     fn test_create_number_field_invalid_number() {
-        // let invalid_numbers = ["abc", "12.3.4", "NaN", "--1"];
-        let invalid_numbers = ["abc", "12.3.4", "NaN", "--1"];
+        let invalid_numbers = [
+            "abc", "12.3.4", "NaN", "--1", "00", "01", "-01", "+00", "00.5", "-00.5",
+        ];
         for &num in &invalid_numbers {
             let err = create_number_field("Label", num, "unit").unwrap_err();
             match err {
