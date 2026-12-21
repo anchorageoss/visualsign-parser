@@ -55,7 +55,7 @@ Floats anywhere in the action are refused. Hyperliquid carries prices and sizes 
 
 Every L1 payload also shows the vault or subaccount it acts for, the nonce as a UTC timestamp, `expiresAfter` as a UTC timestamp, and the verified `connectionId`.
 
-Prices, sizes and decimal amounts appear exactly as signed. Trading assets (in orders, cancels, leverage, margin and TWAP) are labelled by their index range: `perp #<n>` below 10000, `spot #<n> (asset <id>)` for spot pairs (`10000 + n`), and `builder perp dex <d> #<n> (asset <id>)` for builder-deployed perps (`100000 + d * 10000 + n`). Token and outcome indices in deploy actions appear as `#<index>`. Mapping indices to symbols needs exchange metadata, which is planned for a later release.
+Prices, sizes and decimal amounts appear exactly as signed. Trading assets (in orders, cancels, leverage, margin and TWAP) are labelled by their index range: `perp #<n>` below 10000, `spot #<n> (asset <id>)` for spot pairs (`10000 + n`), `builder perp dex <d> #<n> (asset <id>)` for builder-deployed perps (`100000 + d * 10000 + n`), and `outcome #<o> side <s> (asset <id>)` for outcomes (`100000000 + 10 * o + s`, side 0 or 1). Token and outcome indices in deploy actions appear as `#<index>`. Mapping indices to symbols needs exchange metadata, which is planned for a later release.
 
 ### Refused
 
