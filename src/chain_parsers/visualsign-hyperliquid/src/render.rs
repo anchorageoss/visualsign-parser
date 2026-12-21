@@ -2,8 +2,8 @@
 //!
 //! Values are shown as signed: prices, sizes and decimal amounts are the exact
 //! strings from the action. Assets are shown by index: a trading asset is labelled
-//! perp, spot or builder-deployed perp from its index range, and other indices
-//! (tokens, outcomes) as `#<index>`. Mapping indices to symbols needs exchange
+//! perp, spot, builder-deployed perp or outcome from its id range, and other
+//! indices (tokens, outcomes) as `#<index>`. Mapping indices to symbols needs exchange
 //! metadata and is a later milestone.
 
 use visualsign::field_builders::{create_address_field, create_preview_layout, create_text_field};
@@ -38,20 +38,29 @@ fn asset(index: u64) -> String {
 }
 
 /// A trading asset id, which encodes its market in its range: perps are `index`,
-/// spot pairs `10000 + index`, and builder-deployed (HIP-3) perps
-/// `100000 + dex * 10000 + index`. The raw id is kept whenever it differs from the
-/// index shown, so the label can be checked against the signed action.
+/// spot pairs `10000 + index`, builder-deployed (HIP-3) perps
+/// `100000 + dex * 10000 + index`, and outcomes (HIP-4)
+/// `100_000_000 + 10 * outcome + side`. The raw id is kept whenever it differs
+/// from the index shown, so the label can be checked against the signed action.
 fn trading_asset(id: u64) -> String {
     match id {
         0..10_000 => format!("perp #{id}"),
         10_000..100_000 => format!("spot #{} (asset {id})", id - 10_000),
-        _ => {
+        100_000..100_000_000 => {
             let rest = id - 100_000;
             format!(
                 "builder perp dex {} #{} (asset {id})",
                 rest / 10_000,
                 rest % 10_000
             )
+        }
+        _ => {
+            let encoding = id - 100_000_000;
+            let outcome = encoding / 10;
+            match encoding % 10 {
+                side @ (0 | 1) => format!("outcome #{outcome} side {side} (asset {id})"),
+                side => format!("outcome #{outcome} invalid side {side} (asset {id})"),
+            }
         }
     }
 }
@@ -763,6 +772,26 @@ mod tests {
         assert_eq!(
             trading_asset(120_005),
             "builder perp dex 2 #5 (asset 120005)"
+        );
+        assert_eq!(
+            trading_asset(99_999_999),
+            "builder perp dex 9989 #9999 (asset 99999999)"
+        );
+        assert_eq!(
+            trading_asset(100_000_000),
+            "outcome #0 side 0 (asset 100000000)"
+        );
+        assert_eq!(
+            trading_asset(100_000_010),
+            "outcome #1 side 0 (asset 100000010)"
+        );
+        assert_eq!(
+            trading_asset(100_817_011),
+            "outcome #81701 side 1 (asset 100817011)"
+        );
+        assert_eq!(
+            trading_asset(100_000_017),
+            "outcome #1 invalid side 7 (asset 100000017)"
         );
     }
 }
