@@ -30,6 +30,7 @@ members = [
   "tools/chain-wiring",
   "tools/release-notes",
   "tools/solana-idl-fetch",
+  "tools/solana-idl-sync",
 ]
 
 resolver = "3"
