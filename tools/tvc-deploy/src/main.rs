@@ -346,10 +346,12 @@ fn run() -> Result<()> {
 fn gen_operator_key(args: &GenOperatorKeyArgs) -> Result<()> {
     let pair = P256Pair::generate().map_err(|e| anyhow::anyhow!("key generation failed: {e:?}"))?;
     // qos_p256 owns the master-seed / pubkey hex formats.
-    let seed_hex = String::from_utf8(pair.to_master_seed_hex()).context("seed hex not utf8")?;
+    // Zeroizing buffer: borrow it as &str rather than moving it into a String.
+    let seed_hex = pair.to_master_seed_hex();
+    let seed_hex = std::str::from_utf8(&seed_hex).context("seed hex not utf8")?;
     let pub_hex =
         String::from_utf8(pair.public_key().to_hex_bytes()).context("pubkey hex not utf8")?;
-    write_secret_file(&args.out, &seed_hex)?;
+    write_secret_file(&args.out, seed_hex)?;
     // SECURITY: only the public key is ever printed; the seed stays in the file.
     println!("{pub_hex}");
     eprintln!(

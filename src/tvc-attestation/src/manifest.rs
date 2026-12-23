@@ -275,6 +275,44 @@ pub(crate) mod tests {
         );
     }
 
+    /// `sample_v1()` / `sample_v2()` as qos_core 0.12.1 (the QOS runtime TVC
+    /// boots) writes them to `/qos.manifest`, and their 0.12.1 manifest hashes,
+    /// which that runtime puts in the attestation doc's `user_data`. Generated
+    /// once with `VersionedManifestEnvelope::to_storage_vec` / `manifest_hash`
+    /// at tkhq/qos 82d8e18b; frozen so a library bump that changes how the
+    /// runtime's file decodes, or how the boot proof re-encodes it, fails here.
+    const QOS_0_12_1_V1: &[u8] = include_bytes!("../tests/fixtures/qos_0_12_1_v1.manifest");
+    const QOS_0_12_1_V2: &[u8] = include_bytes!("../tests/fixtures/qos_0_12_1_v2.manifest");
+    const QOS_0_12_1_V1_HASH: &str =
+        "c3f32e84901c522082e29a8df8a24cff9705fc5d4d0ce8116b3e187ceb2a2159";
+    const QOS_0_12_1_V2_HASH: &str =
+        "34d16d2c42452a18532543fbe349736b758f6820b2da77e58e22ea79a2ebb40b";
+
+    #[test]
+    fn reads_manifests_written_by_qos_0_12_1() {
+        let v1 = decode_manifest_envelope(QOS_0_12_1_V1).unwrap();
+        assert_eq!(v1, VersionedManifestEnvelope::V1(sample_v1()));
+        assert_eq!(qos_hex::encode(&v1.manifest_hash()), QOS_0_12_1_V1_HASH);
+        // v1 reaches the boot proof as borsh, which the hash is taken over.
+        let encoded = boot_proof_manifest(&v1).unwrap();
+        assert_eq!(
+            qos_hex::encode(&qos_crypto::sha_256(&b64_decode(&encoded.manifest_b64))),
+            QOS_0_12_1_V1_HASH
+        );
+
+        let v2 = decode_manifest_envelope(QOS_0_12_1_V2).unwrap();
+        assert_eq!(v2, VersionedManifestEnvelope::V2(sample_v2()));
+        assert_eq!(qos_hex::encode(&v2.manifest_hash()), QOS_0_12_1_V2_HASH);
+        // v2 reaches the boot proof as storage JSON: byte-identical to what
+        // the runtime wrote, so `user_data` still matches its hash.
+        let encoded = boot_proof_manifest(&v2).unwrap();
+        assert_eq!(b64_decode(&encoded.envelope_b64), QOS_0_12_1_V2);
+        assert_eq!(
+            qos_hex::encode(&qos_crypto::sha_256(&b64_decode(&encoded.manifest_b64))),
+            QOS_0_12_1_V2_HASH
+        );
+    }
+
     #[test]
     fn read_enforces_size_bound() {
         let dir = std::env::temp_dir().join(format!("attestation-manifest-{}", std::process::id()));
