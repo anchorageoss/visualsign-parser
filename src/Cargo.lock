@@ -14094,9 +14094,9 @@ dependencies = [
 
 [[package]]
 name = "sui-sdk-types"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24c4cf4b8ba51ccb8c8f77405e6b50025ccfe174e06e09b0a542ccbc3f224af5"
+checksum = "62f4e999a04f5b34d13951a93287bddd61396a1a8c149fb126ab591a05504007"
 dependencies = [
  "base64ct",
  "bcs",
@@ -15575,7 +15575,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sui-json-rpc-types",
- "sui-sdk-types 0.4.0",
+ "sui-sdk-types 0.5.0",
  "sui-types",
  "tracing",
  "visualsign",

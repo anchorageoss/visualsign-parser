@@ -432,6 +432,11 @@ mod tests {
     }
 
     #[test]
+    // sui_sdk_types 0.5.0's `try_with_legacy_bitmap` rejects a bitmap that
+    // disagrees with the freshly built single-member committee below; this
+    // test needs that exact disagreement to exercise our own envelope
+    // rejection, so it keeps using the deprecated unchecked setter.
+    #[allow(deprecated)]
     fn legacy_multisig_envelopes_validate_public_key_encoding() {
         let UserSignature::Multisig(valid) = fixture_signature("legacy_multisig") else {
             unreachable!()
