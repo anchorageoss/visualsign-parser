@@ -92,7 +92,8 @@ sol! {
     }
 
     /// Parameters for WRAP_ETH command
-    /// Source: https://github.com/Uniswap/universal-router/blob/main/contracts/libraries/Dispatcher.sol
+    /// Source: https://github.com/Uniswap/universal-router/blob/v1.2.2/contracts/base/Dispatcher.sol
+    /// (same ABI through 2.2.0, e.g. https://github.com/Uniswap/universal-router/blob/2.1.1/contracts/base/Dispatcher.sol)
     /// (address recipient, uint256 amountMin) = abi.decode(inputs, (address, uint256));
     struct WrapEthParams {
         address recipient;
@@ -100,7 +101,8 @@ sol! {
     }
 
     /// Parameters for SWEEP command
-    /// Source: https://github.com/Uniswap/universal-router/blob/main/contracts/libraries/Dispatcher.sol
+    /// Source: https://github.com/Uniswap/universal-router/blob/v1.2.2/contracts/base/Dispatcher.sol
+    /// (same ABI through 2.2.0, e.g. https://github.com/Uniswap/universal-router/blob/2.1.1/contracts/base/Dispatcher.sol)
     /// (address token, address recipient, uint256 amountMin) = abi.decode(inputs, (address, address, uint256));
     struct SweepParams {
         address token;
@@ -109,18 +111,23 @@ sol! {
     }
 
     /// Parameters for TRANSFER command
+    /// Source: https://github.com/Uniswap/universal-router/blob/v1.2.2/contracts/base/Dispatcher.sol
+    /// (same ABI through 2.2.0, e.g. https://github.com/Uniswap/universal-router/blob/2.1.1/contracts/base/Dispatcher.sol)
+    /// (address token, address recipient, uint256 value) = abi.decode(inputs, (address, address, uint256));
     struct TransferParams {
-        address from;
-        address to;
-        uint160 amount;
+        address token;
+        address recipient;
+        uint256 value;
     }
 
     /// Parameters for PERMIT2_TRANSFER_FROM command
+    /// Source: https://github.com/Uniswap/universal-router/blob/v1.2.2/contracts/base/Dispatcher.sol
+    /// (same ABI through 2.2.0, e.g. https://github.com/Uniswap/universal-router/blob/2.1.1/contracts/base/Dispatcher.sol)
+    /// (address token, address recipient, uint160 amount) = abi.decode(inputs, (address, address, uint160));
     struct Permit2TransferFromParams {
-        address from;
-        address to;
-        uint160 amount;
         address token;
+        address recipient;
+        uint160 amount;
     }
 
     /// Parameters for PERMIT2_PERMIT command
@@ -611,7 +618,7 @@ impl UniversalRouterVisualizer {
             }
         };
 
-        let (_recipient, amount_in, amount_out_min, path, _payer_is_user) = params;
+        let (recipient, amount_in, amount_out_min, path, _payer_is_user) = params;
 
         // Decode V3 path. For multi-hop paths, the output token MUST be read from the
         // FINAL 20 bytes, not from offset 23..43 (which is the first intermediate token).
@@ -656,11 +663,11 @@ impl UniversalRouterVisualizer {
         let fee_pct = fee as f64 / 10000.0;
         let text = if hops == 1 {
             format!(
-                "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V3 ({fee_pct}% fee)"
+                "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V3 ({fee_pct}% fee) to {recipient:?}"
             )
         } else {
             format!(
-                "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V3 ({hops} hops, first fee {fee_pct}%)"
+                "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V3 ({hops} hops, first fee {fee_pct}%) to {recipient:?}"
             )
         };
 
@@ -726,6 +733,19 @@ impl UniversalRouterVisualizer {
                     },
                     text_v2: SignablePayloadFieldTextV2 {
                         text: format!("{fee_pct}%"),
+                    },
+                },
+                static_annotation: None,
+                dynamic_annotation: None,
+            },
+            visualsign::AnnotatedPayloadField {
+                signable_payload_field: SignablePayloadField::TextV2 {
+                    common: SignablePayloadFieldCommon {
+                        fallback_text: format!("{recipient:?}"),
+                        label: "Recipient".to_string(),
+                    },
+                    text_v2: SignablePayloadFieldTextV2 {
+                        text: format!("{recipient:?}"),
                     },
                 },
                 static_annotation: None,
@@ -967,7 +987,7 @@ impl UniversalRouterVisualizer {
             }
         };
 
-        let (_recipient, amount_out, amount_in_max, path, _payer_is_user) = params;
+        let (recipient, amount_out, amount_in_max, path, _payer_is_user) = params;
 
         // Decode V3 path. ExactOut paths are encoded in reverse vs ExactIn per Uniswap V3
         // convention (see `SwapRouter.exactOutputInternal` / `Path.decodeFirstPool`): the
@@ -1015,11 +1035,11 @@ impl UniversalRouterVisualizer {
         let fee_pct = fee as f64 / 10000.0;
         let text = if hops == 1 {
             format!(
-                "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V3 ({fee_pct}% fee)"
+                "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V3 ({fee_pct}% fee) to {recipient:?}"
             )
         } else {
             format!(
-                "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V3 ({hops} hops, first fee {fee_pct}%)"
+                "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V3 ({hops} hops, first fee {fee_pct}%) to {recipient:?}"
             )
         };
 
@@ -1090,6 +1110,19 @@ impl UniversalRouterVisualizer {
                 static_annotation: None,
                 dynamic_annotation: None,
             },
+            visualsign::AnnotatedPayloadField {
+                signable_payload_field: SignablePayloadField::TextV2 {
+                    common: SignablePayloadFieldCommon {
+                        fallback_text: format!("{recipient:?}"),
+                        label: "Recipient".to_string(),
+                    },
+                    text_v2: SignablePayloadFieldTextV2 {
+                        text: format!("{recipient:?}"),
+                    },
+                },
+                static_annotation: None,
+                dynamic_annotation: None,
+            },
         ];
 
         SignablePayloadField::PreviewLayout {
@@ -1109,7 +1142,7 @@ impl UniversalRouterVisualizer {
     }
 
     /// Decodes V2_SWAP_EXACT_IN command parameters
-    /// (address recipient, uint256 amountIn, uint256 amountOutMinimum, address[] path, address payerIsUser)
+    /// (address recipient, uint256 amountIn, uint256 amountOutMinimum, address[] path, bool payerIsUser)
     fn decode_v2_swap_exact_in(
         bytes: &[u8],
         chain_id: u64,
@@ -1122,7 +1155,7 @@ impl UniversalRouterVisualizer {
             sol_data::Uint<256>,
             sol_data::Uint<256>,
             sol_data::Array<sol_data::Address>,
-            sol_data::Address,
+            sol_data::Bool,
         );
 
         let params = match V2SwapParams::abi_decode_params(bytes) {
@@ -1140,7 +1173,7 @@ impl UniversalRouterVisualizer {
             }
         };
 
-        let (_recipient, amount_in, amount_out_minimum, path_array, _payer) = params;
+        let (recipient, amount_in, amount_out_minimum, path_array, _payer_is_user) = params;
         let path = path_array.as_slice();
 
         if path.is_empty() {
@@ -1177,7 +1210,7 @@ impl UniversalRouterVisualizer {
 
         let hops = path.len() - 1;
         let text = format!(
-            "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V2 ({hops} hops)"
+            "Swap {amount_in_str} {token_in_symbol} for >={amount_out_min_str} {token_out_symbol} via V2 ({hops} hops) to {recipient:?}"
         );
 
         // Create individual parameter fields
@@ -1247,6 +1280,19 @@ impl UniversalRouterVisualizer {
                 static_annotation: None,
                 dynamic_annotation: None,
             },
+            visualsign::AnnotatedPayloadField {
+                signable_payload_field: SignablePayloadField::TextV2 {
+                    common: SignablePayloadFieldCommon {
+                        fallback_text: format!("{recipient:?}"),
+                        label: "Recipient".to_string(),
+                    },
+                    text_v2: SignablePayloadFieldTextV2 {
+                        text: format!("{recipient:?}"),
+                    },
+                },
+                static_annotation: None,
+                dynamic_annotation: None,
+            },
         ];
 
         SignablePayloadField::PreviewLayout {
@@ -1266,7 +1312,7 @@ impl UniversalRouterVisualizer {
     }
 
     /// Decodes V2_SWAP_EXACT_OUT command parameters
-    /// (uint256 amountOut, uint256 amountInMaximum, address[] path, address recipient)
+    /// (address recipient, uint256 amountOut, uint256 amountInMaximum, address[] path, bool payerIsUser)
     fn decode_v2_swap_exact_out(
         bytes: &[u8],
         chain_id: u64,
@@ -1275,10 +1321,11 @@ impl UniversalRouterVisualizer {
         use alloy_sol_types::sol_data;
 
         type V2SwapOutParams = (
+            sol_data::Address,
             sol_data::Uint<256>,
             sol_data::Uint<256>,
             sol_data::Array<sol_data::Address>,
-            sol_data::Address,
+            sol_data::Bool,
         );
 
         let params = match V2SwapOutParams::abi_decode_params(bytes) {
@@ -1296,7 +1343,7 @@ impl UniversalRouterVisualizer {
             }
         };
 
-        let (amount_out, amount_in_maximum, path_array, _recipient) = params;
+        let (recipient, amount_out, amount_in_maximum, path_array, _payer_is_user) = params;
         let path = path_array.as_slice();
 
         if path.is_empty() {
@@ -1333,7 +1380,7 @@ impl UniversalRouterVisualizer {
 
         let hops = path.len() - 1;
         let text = format!(
-            "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V2 ({hops} hops)"
+            "Swap <={amount_in_max_str} {token_in_symbol} for {amount_out_str} {token_out_symbol} via V2 ({hops} hops) to {recipient:?}"
         );
 
         // Create individual parameter fields
@@ -1403,6 +1450,19 @@ impl UniversalRouterVisualizer {
                 static_annotation: None,
                 dynamic_annotation: None,
             },
+            visualsign::AnnotatedPayloadField {
+                signable_payload_field: SignablePayloadField::TextV2 {
+                    common: SignablePayloadFieldCommon {
+                        fallback_text: format!("{recipient:?}"),
+                        label: "Recipient".to_string(),
+                    },
+                    text_v2: SignablePayloadFieldTextV2 {
+                        text: format!("{recipient:?}"),
+                    },
+                },
+                static_annotation: None,
+                dynamic_annotation: None,
+            },
         ];
 
         SignablePayloadField::PreviewLayout {
@@ -1461,7 +1521,10 @@ impl UniversalRouterVisualizer {
                     crate::fmt::format_ether(params.amountMin)
                 });
 
-        let text = format!("Wrap >={amount_min_str} ETH to WETH");
+        let text = format!(
+            "Wrap >={amount_min_str} ETH to WETH for {:?}",
+            params.recipient
+        );
 
         SignablePayloadField::TextV2 {
             common: SignablePayloadFieldCommon {
@@ -1518,11 +1581,16 @@ impl UniversalRouterVisualizer {
     }
 
     /// Decodes TRANSFER command parameters
+    /// (address token, address recipient, uint256 value)
     fn decode_transfer(
         bytes: &[u8],
-        _chain_id: u64,
-        _registry: Option<&ContractRegistry>,
+        chain_id: u64,
+        registry: Option<&ContractRegistry>,
     ) -> SignablePayloadField {
+        // Uniswap Universal Router sentinel `Constants.CONTRACT_BALANCE = 1 << 255`:
+        // transfers the router's entire current balance of `token` to `recipient`.
+        const CONTRACT_BALANCE: U256 = U256::from_limbs([0, 0, 0, 1u64 << 63]);
+
         let params = match <TransferParams as SolValue>::abi_decode(bytes) {
             Ok(p) => p,
             Err(_) => {
@@ -1538,9 +1606,22 @@ impl UniversalRouterVisualizer {
             }
         };
 
+        let token_symbol = registry
+            .and_then(|r| r.get_token_symbol(chain_id, params.token))
+            .unwrap_or_else(|| format!("{:?}", params.token));
+
+        let amount_str = if params.value == CONTRACT_BALANCE {
+            "full contract balance of".to_string()
+        } else {
+            registry
+                .and_then(|r| r.format_token_amount_u256(chain_id, params.token, params.value))
+                .map(|(amt, _)| amt)
+                .unwrap_or_else(|| params.value.to_string())
+        };
+
         let text = format!(
-            "Transfer {} tokens from {:?} to {:?}",
-            params.amount, params.from, params.to
+            "Transfer {amount_str} {token_symbol} to {:?}",
+            params.recipient
         );
 
         SignablePayloadField::TextV2 {
@@ -1552,24 +1633,50 @@ impl UniversalRouterVisualizer {
         }
     }
 
-    /// Decodes PERMIT2_TRANSFER_FROM command by delegating to Permit2Visualizer
+    /// Decodes PERMIT2_TRANSFER_FROM command parameters
+    /// (address token, address recipient, uint160 amount)
     fn decode_permit2_transfer_from(
         bytes: &[u8],
         chain_id: u64,
         registry: Option<&ContractRegistry>,
     ) -> SignablePayloadField {
-        let visualizer = Permit2Visualizer;
-        visualizer
-            .visualize_calldata(bytes, chain_id, registry)
-            .unwrap_or_else(|| SignablePayloadField::TextV2 {
-                common: SignablePayloadFieldCommon {
-                    fallback_text: format!("Permit2 Transfer From: 0x{}", hex::encode(bytes)),
-                    label: "Permit2 Transfer From".to_string(),
-                },
-                text_v2: SignablePayloadFieldTextV2 {
-                    text: "Failed to decode parameters".to_string(),
-                },
+        let params = match <Permit2TransferFromParams as SolValue>::abi_decode(bytes) {
+            Ok(p) => p,
+            Err(_) => {
+                return SignablePayloadField::TextV2 {
+                    common: SignablePayloadFieldCommon {
+                        fallback_text: format!("Permit2 Transfer From: 0x{}", hex::encode(bytes)),
+                        label: "Permit2 Transfer From".to_string(),
+                    },
+                    text_v2: SignablePayloadFieldTextV2 {
+                        text: "Failed to decode parameters".to_string(),
+                    },
+                };
+            }
+        };
+
+        let token_symbol = registry
+            .and_then(|r| r.get_token_symbol(chain_id, params.token))
+            .unwrap_or_else(|| format!("{:?}", params.token));
+
+        let (amount_str, _) = registry
+            .and_then(|r| {
+                r.format_token_amount_u256(chain_id, params.token, U256::from(params.amount))
             })
+            .unwrap_or_else(|| (params.amount.to_string(), token_symbol.clone()));
+
+        let text = format!(
+            "Transfer {amount_str} {token_symbol} to {:?} via Permit2",
+            params.recipient
+        );
+
+        SignablePayloadField::TextV2 {
+            common: SignablePayloadFieldCommon {
+                fallback_text: text.clone(),
+                label: "Permit2 Transfer From".to_string(),
+            },
+            text_v2: SignablePayloadFieldTextV2 { text },
+        }
     }
 
     /// Decodes PERMIT2_PERMIT (0x0a) command by delegating to Permit2Visualizer
@@ -2151,19 +2258,19 @@ mod tests {
         let flag_allow_revert_v3_swap_exact_in: u8 =
             FLAG_ALLOW_REVERT | (Command::V3SwapExactIn as u8);
 
-        // Build a Transfer-shaped payload: (address from, address to,
-        // uint160 amount). This is the data the on-chain Transfer actually
+        // Build a Transfer-shaped payload: (address token, address recipient,
+        // uint256 value). This is the data the on-chain Transfer actually
         // consumes, so it must be the data the visualizer decodes.
-        let from: Address = "0x1111111111111111111111111111111111111111"
+        let token: Address = "0x1111111111111111111111111111111111111111"
             .parse()
             .unwrap();
-        let to: Address = "0x2222222222222222222222222222222222222222"
+        let recipient: Address = "0x2222222222222222222222222222222222222222"
             .parse()
             .unwrap();
         let real_transfer_input = TransferParams {
-            from,
-            to,
-            amount: alloy_primitives::Uint::<160, 3>::from(42u64),
+            token,
+            recipient,
+            value: U256::from(42u64),
         }
         .abi_encode();
 
@@ -3444,5 +3551,266 @@ mod tests {
             }
             _ => panic!("Expected PreviewLayout for Pay Portion"),
         }
+    }
+
+    #[test]
+    fn test_v3_v2_and_wrap_eth_disclose_recipient_preventing_blind_signing() {
+        let (registry, _) = crate::registry::ContractRegistry::with_default_protocols();
+        let msg_sender: Address = "0x0000000000000000000000000000000000000001"
+            .parse()
+            .unwrap();
+        let attacker: Address = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            .parse()
+            .unwrap();
+        let usdc: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let weth: Address = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+            .parse()
+            .unwrap();
+        let v3_path = build_v3_path(&[usdc, weth], &[500]);
+
+        type V3Tuple = (Address, U256, U256, Bytes, bool);
+        type V2Tuple = (Address, U256, U256, Vec<Address>, bool);
+
+        // V3_SWAP_EXACT_IN
+        let f_self = UniversalRouterVisualizer::decode_v3_swap_exact_in(
+            &<V3Tuple as SolValue>::abi_encode_params(&(
+                msg_sender,
+                U256::from(1_000_000u64),
+                U256::from(1u64),
+                Bytes::from(v3_path.clone()),
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        let f_atk = UniversalRouterVisualizer::decode_v3_swap_exact_in(
+            &<V3Tuple as SolValue>::abi_encode_params(&(
+                attacker,
+                U256::from(1_000_000u64),
+                U256::from(1u64),
+                Bytes::from(v3_path.clone()),
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        assert_ne!(
+            serde_json::to_string(&f_self).unwrap(),
+            serde_json::to_string(&f_atk).unwrap()
+        );
+        assert!(
+            serde_json::to_string(&f_atk)
+                .unwrap()
+                .contains(&format!("{attacker:?}"))
+        );
+
+        // V3_SWAP_EXACT_OUT
+        let f_self = UniversalRouterVisualizer::decode_v3_swap_exact_out(
+            &<V3Tuple as SolValue>::abi_encode_params(&(
+                msg_sender,
+                U256::from(1_000_000u64),
+                U256::from(2_000_000u64),
+                Bytes::from(v3_path.clone()),
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        let f_atk = UniversalRouterVisualizer::decode_v3_swap_exact_out(
+            &<V3Tuple as SolValue>::abi_encode_params(&(
+                attacker,
+                U256::from(1_000_000u64),
+                U256::from(2_000_000u64),
+                Bytes::from(v3_path),
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        assert_ne!(
+            serde_json::to_string(&f_self).unwrap(),
+            serde_json::to_string(&f_atk).unwrap()
+        );
+        assert!(
+            serde_json::to_string(&f_atk)
+                .unwrap()
+                .contains(&format!("{attacker:?}"))
+        );
+
+        // V2_SWAP_EXACT_IN
+        let f_self = UniversalRouterVisualizer::decode_v2_swap_exact_in(
+            &<V2Tuple as SolValue>::abi_encode_params(&(
+                msg_sender,
+                U256::from(1_000_000u64),
+                U256::from(1u64),
+                vec![usdc, weth],
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        let f_atk = UniversalRouterVisualizer::decode_v2_swap_exact_in(
+            &<V2Tuple as SolValue>::abi_encode_params(&(
+                attacker,
+                U256::from(1_000_000u64),
+                U256::from(1u64),
+                vec![usdc, weth],
+                true,
+            )),
+            1,
+            Some(&registry),
+        );
+        assert_ne!(
+            serde_json::to_string(&f_self).unwrap(),
+            serde_json::to_string(&f_atk).unwrap()
+        );
+        assert!(
+            serde_json::to_string(&f_atk)
+                .unwrap()
+                .contains(&format!("{attacker:?}"))
+        );
+
+        // WRAP_ETH
+        let f_self = UniversalRouterVisualizer::decode_wrap_eth(
+            &(msg_sender, U256::from(1_000_000_000_000_000_000u128)).abi_encode(),
+            1,
+            Some(&registry),
+        );
+        let f_atk = UniversalRouterVisualizer::decode_wrap_eth(
+            &(attacker, U256::from(1_000_000_000_000_000_000u128)).abi_encode(),
+            1,
+            Some(&registry),
+        );
+        assert_ne!(
+            serde_json::to_string(&f_self).unwrap(),
+            serde_json::to_string(&f_atk).unwrap()
+        );
+        assert!(
+            serde_json::to_string(&f_atk)
+                .unwrap()
+                .contains(&format!("{attacker:?}"))
+        );
+    }
+
+    #[test]
+    fn test_decode_transfer_uses_dispatcher_abi_and_handles_contract_balance() {
+        let (registry, _) = crate::registry::ContractRegistry::with_default_protocols();
+        let usdc: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            .parse()
+            .unwrap();
+
+        // Standard TRANSFER: (address token, address recipient, uint256 value)
+        let encoded = (usdc, recipient, U256::from(1_500_000u64)).abi_encode();
+        let field = UniversalRouterVisualizer::decode_transfer(&encoded, 1, Some(&registry));
+        let SignablePayloadField::TextV2 { text_v2, .. } = field else {
+            panic!("Expected TextV2 for Transfer");
+        };
+        assert!(
+            text_v2.text.contains("1.5") && text_v2.text.contains("USDC"),
+            "Expected formatted USDC amount, got: {}",
+            text_v2.text
+        );
+        assert!(
+            !text_v2.text.contains("from "),
+            "Token address must not be mislabeled as sender: {}",
+            text_v2.text
+        );
+        assert!(
+            text_v2.text.contains(&format!("{recipient:?}")),
+            "Expected recipient in Transfer text, got: {}",
+            text_v2.text
+        );
+
+        // CONTRACT_BALANCE (1 << 255) must not silently truncate to "0" under uint160
+        let contract_balance = U256::from(1u8) << 255;
+        let encoded_all = (usdc, recipient, contract_balance).abi_encode();
+        let field_all =
+            UniversalRouterVisualizer::decode_transfer(&encoded_all, 1, Some(&registry));
+        let SignablePayloadField::TextV2 { text_v2, .. } = field_all else {
+            panic!("Expected TextV2 for Transfer CONTRACT_BALANCE");
+        };
+        assert!(
+            text_v2.text.contains("full contract balance"),
+            "Expected full contract balance disclosure, got: {}",
+            text_v2.text
+        );
+        assert!(
+            !text_v2.text.contains("Transfer 0 "),
+            "CONTRACT_BALANCE must never render as 0 tokens: {}",
+            text_v2.text
+        );
+    }
+
+    #[test]
+    fn test_decode_v2_swap_exact_out_matches_dispatcher_abi() {
+        let (registry, _) = crate::registry::ContractRegistry::with_default_protocols();
+        let recipient: Address = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            .parse()
+            .unwrap();
+        let usdc: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let weth: Address = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+            .parse()
+            .unwrap();
+
+        type V2OutTuple = (Address, U256, U256, Vec<Address>, bool);
+        let encoded = <V2OutTuple as SolValue>::abi_encode_params(&(
+            recipient,
+            U256::from(1_000_000_000_000_000_000u128), // 1 WETH out
+            U256::from(3_000_000_000u64),              // <= 3000 USDC in
+            vec![usdc, weth],
+            true,
+        ));
+
+        let field =
+            UniversalRouterVisualizer::decode_v2_swap_exact_out(&encoded, 1, Some(&registry));
+        let SignablePayloadField::PreviewLayout { preview_layout, .. } = field else {
+            panic!("Expected PreviewLayout for V2 Swap Exact Out");
+        };
+        let subtitle = preview_layout.subtitle.expect("subtitle").text;
+        assert!(
+            subtitle.contains("USDC") && subtitle.contains("WETH"),
+            "Expected USDC -> WETH in subtitle, got: {subtitle}"
+        );
+        assert!(
+            subtitle.contains(&format!("{recipient:?}")),
+            "Expected recipient in subtitle, got: {subtitle}"
+        );
+    }
+
+    #[test]
+    fn test_decode_permit2_transfer_from_matches_dispatcher_abi() {
+        let (registry, _) = crate::registry::ContractRegistry::with_default_protocols();
+        let usdc: Address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+            .parse()
+            .unwrap();
+        let recipient: Address = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            .parse()
+            .unwrap();
+        let amount = alloy_primitives::U160::from(2_500_000u64); // 2.5 USDC
+
+        // Dispatcher.sol: PERMIT2_TRANSFER_FROM = (address token, address recipient, uint160 amount)
+        let encoded = (usdc, recipient, amount).abi_encode();
+        let field =
+            UniversalRouterVisualizer::decode_permit2_transfer_from(&encoded, 1, Some(&registry));
+        let SignablePayloadField::TextV2 { text_v2, .. } = field else {
+            panic!("Expected TextV2 for Permit2 Transfer From");
+        };
+        assert!(
+            text_v2.text.contains("2.5") && text_v2.text.contains("USDC"),
+            "Expected formatted 2.5 USDC, got: {}",
+            text_v2.text
+        );
+        assert!(
+            text_v2.text.contains(&format!("{recipient:?}")),
+            "Expected recipient in Permit2 Transfer From text, got: {}",
+            text_v2.text
+        );
     }
 }
