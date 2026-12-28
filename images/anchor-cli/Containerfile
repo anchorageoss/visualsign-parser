@@ -23,8 +23,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-ARG ANCHOR_VERSION=0.32.2
-ARG ANCHOR_SHA256=b3cdc15f3db924c2b11a7c16ceff21ad3da239ddde4e53f33df18e52e0461645
+ARG ANCHOR_VERSION=0.32.3
+ARG ANCHOR_SHA256=2333a9689f0fb45e8f9624e8c0b2a041d73ceeb25117c24ce0f14f08785832f9
 ARG ANCHOR_REPO=otter-sec/anchor
 
 # BuildKit verifies the checksum before the layer is committed; --chmod makes
