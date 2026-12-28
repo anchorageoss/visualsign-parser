@@ -1329,6 +1329,10 @@ fn convert_versioned_to_visual_sign_payload(
         // v1 has no address lookup tables and keeps legacy's account order, so it
         // renders as a legacy message; only its fee comes from the config.
         VersionedMessage::V1(v1_message) => {
+            // solana-hash 4 derives Copy only under its `copy` feature, which the
+            // spl-token-2022 dev-dependency turns on for test builds alone, so the
+            // clone is needed in normal builds and flagged in test builds.
+            #[allow(clippy::clone_on_copy)]
             let legacy_tx = SolanaTransaction {
                 signatures: versioned_tx.signatures.clone(),
                 message: LegacyMessage {

@@ -824,7 +824,6 @@ dependencies = [
  "borsh 1.6.1",
  "prost",
  "prost-types",
- "qos_hex",
 ]
 
 [[package]]
@@ -1415,11 +1414,6 @@ checksum = "9091c90b0a32608e984ff2fa4091273cbdd755d54935c51d520887f4a1dbd5b0"
 dependencies = [
  "prost",
 ]
-
-[[package]]
-name = "qos_hex"
-version = "0.12.1"
-source = "git+https://github.com/tkhq/qos.git?rev=82d8e18b8875362cdb639f962b6a7f78bd42d320#82d8e18b8875362cdb639f962b6a7f78bd42d320"
 
 [[package]]
 name = "qstring"
@@ -2175,6 +2169,7 @@ dependencies = [
  "serde",
  "serde_derive",
  "solana-sanitize 3.0.1",
+ "wincode",
 ]
 
 [[package]]
@@ -2347,7 +2342,7 @@ dependencies = [
  "solana-pubkey 2.4.0",
  "solana-seed-phrase",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "wasm-bindgen",
 ]
 
@@ -2446,6 +2441,7 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "solana-short-vec 3.3.0",
  "solana-transaction-error 4.1.0",
+ "wincode",
 ]
 
 [[package]]
@@ -2915,6 +2911,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c75782529cc4521114c1ecd71c7e2cdebd41a6fe9844b5d088fd36ef08c57c36"
 dependencies = [
  "serde_core",
+ "wincode",
 ]
 
 [[package]]
@@ -2942,6 +2939,7 @@ dependencies = [
  "serde-big-array",
  "serde_derive",
  "solana-sanitize 3.0.1",
+ "wincode",
 ]
 
 [[package]]
@@ -2953,6 +2951,17 @@ dependencies = [
  "solana-pubkey 2.4.0",
  "solana-signature 2.3.0",
  "solana-transaction-error 2.2.1",
+]
+
+[[package]]
+name = "solana-signer"
+version = "4.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a11c290ae825ea4cd26553873ba220f965c8894c5a4ace5f41ce7106fa6801bc"
+dependencies = [
+ "solana-pubkey 4.4.0",
+ "solana-signature 3.6.0",
+ "solana-transaction-error 4.1.0",
 ]
 
 [[package]]
@@ -3144,7 +3153,9 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "solana-short-vec 3.3.0",
  "solana-signature 3.6.0",
+ "solana-signer 4.0.0",
  "solana-transaction-error 4.1.0",
+ "wincode",
 ]
 
 [[package]]
@@ -3350,7 +3361,7 @@ dependencies = [
  "solana-seed-derivable",
  "solana-seed-phrase",
  "solana-signature 2.3.0",
- "solana-signer",
+ "solana-signer 2.2.1",
  "subtle",
  "thiserror 2.0.18",
  "wasm-bindgen",
@@ -4311,6 +4322,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "visualsign",
+ "wincode",
 ]
 
 [[package]]
@@ -4319,6 +4331,10 @@ version = "0.0.0"
 dependencies = [
  "bincode",
  "libfuzzer-sys",
+ "solana-hash 4.7.0",
+ "solana-message 6.0.0",
+ "solana-pubkey 4.4.0",
+ "solana-signature 3.6.0",
  "solana-transaction 6.0.0",
  "visualsign",
  "visualsign-solana",
