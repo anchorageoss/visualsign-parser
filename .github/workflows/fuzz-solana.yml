@@ -27,7 +27,12 @@ jobs:
           toolchain: ${{ steps.nightly.outputs.version }}
       - name: Install cargo-fuzz
         # An exact version; keep in step with CARGO_FUZZ_VERSION in fuzz-nightly.yml.
-        run: cargo install cargo-fuzz --locked --version =0.13.1
+        # Built with stable, like fuzz-nightly.yml: only the fuzz targets need the
+        # pinned nightly, and cargo-fuzz's locked dependencies (rustix 0.36) don't
+        # build on recent nightlies.
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install cargo-fuzz --locked --version =0.13.1
       - name: Cache Rust dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
